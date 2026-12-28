@@ -1,0 +1,45 @@
+namespace stagehand
+
+@derive(Copy)
+struct Chord { key: ui.KeyIn, mods: ui.Mods }
+
+const NAMED_KEYS: [(str, ui.KeyIn); 17] = [
+    ("tab", .Tab), ("enter", .Enter), ("escape", .Escape), ("backspace", .Backspace),
+    ("space", .Space), ("insert", .Insert), ("delete", .Delete), ("home", .Home), ("end", .End),
+    ("pageup", .PageUp), ("pagedown", .PageDown), ("left", .Left), ("right", .Right),
+    ("up", .Up), ("down", .Down), ("plus", .Char { ch: 43 }), ("esc", .Escape),
+]
+
+priv fn parse_key(name: str, shift_letter: bool) -> Option<ui.KeyIn> {
+    for (label, key) in NAMED_KEYS { if label == name { return .Some(key) } }
+    if name.len() > 1 && name.byte(0) == 'f' {
+        let n = std.num.parse_u64(name[1..]) ?? 0
+        if n >= 1 && n <= 12 { return .Some(.F { n: n.to_u8() }) }
+    }
+    if name.len() == 0 { return .None }
+    let first = std.text.decode_char(name, 0)
+    if first.len != name.len() { return .None }
+    let ch: u32 = first.c
+    // pkg/ui expects the character with Shift already applied.
+    if shift_letter && ch >= 97 && ch <= 122 { ch -= 32 }
+    .Some(.Char { ch })
+}
+
+/// Reads `enter`, `shift+tab`, `cmd+a`. `cmd` is pkg/ui's primary modifier, which Linux and Windows
+/// hosts deliver for Ctrl.
+fn parse_chord(text: str) -> Option<Chord> {
+    let mods = ui.Mods {}
+    let parts = text.split("+")
+    let last = parts.len() - 1
+    for i in 0..last {
+        match parts[i] {
+            "cmd" => mods.cmd = true
+            "shift" => mods.shift = true
+            "opt" | "alt" => mods.opt = true
+            "ctrl" => mods.ctrl = true
+            _ => return .None
+        }
+    }
+    let .Some(key) = parse_key(parts[last], mods.shift && !mods.cmd && !mods.ctrl) else { return .None }
+    .Some(Chord { key, mods })
+}

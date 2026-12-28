@@ -1,0 +1,110 @@
+/// A small to-do list. Every row has a "Remove" button, so a script has to say which one it means.
+/// Saving is a stand-in: the status flips to "Saved" one second after the last change.
+namespace checklist
+
+enum Msg {
+    Draft { text: str }
+    Add
+    Toggle { id: u64 }
+    Remove { id: u64 }
+    ClearDone
+    Saved { rev: u64 }
+    Quit
+}
+
+struct Item { id: u64, title: str, done: bool = false }
+
+struct State {
+    items: Vec<Item>
+    draft: str = ""
+    next_id: u64
+    rev: u64 = 0
+    saved: bool = true
+}
+
+fn initial() -> State {
+    State {
+        items: [
+            Item { id: 1, title: "Buy milk" },
+            Item { id: 2, title: "Water plants", done: true },
+            Item { id: 3, title: "Call the bank" },
+        ]
+        next_id: 4
+    }
+}
+
+fn done_count(s: State) -> u64 {
+    let n: u64 = 0
+    for it in s.items { if it.done { n += 1 } }
+    n
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
+        v.text("title", "Checklist", ui.StyleId.none())
+        v.describe_heading()
+        v.text("summary", "${done_count(s)} of ${s.items.len()} done", ui.StyleId.none())
+        v.row("new", ui.Box { gap: 8.0 }) { mut v =>
+            v.field("draft", "New item", s.draft, ui.FieldSpec { w: .Fixed(240.0) }, { move text => .Draft { text: move text } })
+            v.button("add", "Add", .Add)
+            if s.draft.trim().len() == 0 { v.describe(ui.DISABLED, "") }
+        }
+        v.col("items", ui.Box { gap: 6.0 }) { mut v =>
+            for it in s.items {
+                v.row("item-${it.id}", ui.Box { gap: 8.0 }) { mut v =>
+                    let id = it.id
+                    v.toggle_on("done", it.title, it.done, { _ => .Toggle { id } })
+                    v.button("remove", "Remove", .Remove { id })
+                }
+            }
+        }
+        v.row("footer", ui.Box { gap: 8.0 }) { mut v =>
+            v.button("clear", "Clear done", .ClearDone)
+            v.button("quit", "Quit", .Quit)
+            v.text("status", if s.saved { "Saved" } else { "Saving" }, ui.StyleId.none())
+        }
+    }
+}
+
+fn changed(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.rev += 1
+    s.saved = false
+    cmds.after(std.time.seconds(1), .Saved { rev: s.rev })
+}
+
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Draft { text } => s.draft = move text
+        .Add => {
+            let title = s.draft.trim().clone()
+            if title.len() == 0 { return }
+            s.items.push(Item { id: s.next_id, title })
+            s.next_id += 1
+            s.draft = ""
+            changed(mut s, mut cmds)
+        }
+        .Toggle { id } => {
+            for it in mut s.items { if it.id == id { it.done = !it.done } }
+            changed(mut s, mut cmds)
+        }
+        .Remove { id } => {
+            s.items = s.items.filter { it => it.id != id }
+            changed(mut s, mut cmds)
+        }
+        .ClearDone => {
+            s.items = s.items.filter { it => !it.done }
+            changed(mut s, mut cmds)
+        }
+        .Saved { rev } => if rev == s.rev { s.saved = true }
+        .Quit => cmds.quit()
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        if stagehand.requested() { return stagehand.serve_app(420.0, 360.0, initial(), draw, on) }
+    }
+    provide { ui.WindowHost } { ui.app.run("Checklist", 420.0, 360.0, initial(), draw, on) }
+}

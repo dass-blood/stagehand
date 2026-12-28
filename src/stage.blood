@@ -1,0 +1,552 @@
+namespace stagehand
+
+/// How many candidates an error lists before it stops.
+const MAX_CANDIDATES: u64 = 12
+
+/// Indexed by `ui.engine.Role.raw()`.
+const ROLES: [str; 14] = [
+    "group", "grid", "scroll_area", "list", "list_item", "heading", "text", "button",
+    "text_field", "switch", "dialog", "embed", "radio_button", "image",
+]
+
+/// A node copied out of the committed accessibility tree, in tree order.
+struct Node {
+    id: u64
+    parent: u64
+    role: u8
+    flags: u8
+    pos: u64
+    of: u64
+    name: str
+    value: str
+}
+
+/// A running app with no window: a `ui.Scene`, the stand-in GPU shell, and the last tree read.
+/// Drive it with `Stage.handle`, or let `stagehand.serve` do that over stdio.
+pub struct Stage<Msg> {
+    priv scene: ui.Scene<Msg>
+    priv shell: ui.FakeShell = ui.FakeShell {}
+    priv nodes: Vec<Node> = []
+}
+
+/// The virtual clock's start. Zero has a special meaning in `ui.Scene`.
+const EPOCH_NS: u64 = 1_000_000_000
+const MAX_ADVANCE_MS: u64 = 86_400_000
+
+pub fn Stage.open<S, Msg: std.Clone + std.Storable>(
+    w: f32,
+    h: f32,
+    mut state: S,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> Stage<Msg> {
+    let st = Stage<Msg> { scene: ui.Scene.open<Msg>(256, w, h) }
+    // Animations land at once, so a tree never shows a half-finished transition.
+    st.scene.prefer(.Instant)
+    st.scene.input_with(mut state, .Tick { now_ns: EPOCH_NS }, draw, on)
+    settle(mut st, state, draw)
+    st
+}
+
+/// Runs frames until the scene asks for no more. The clock stands still, so this never fires a
+/// `Cmds.after` timer. A canvas that animates forever would ask for frames forever, hence the cap.
+priv fn settle<S, Msg: std.Storable>(mut st: Stage<Msg>, state: S, draw: |S, mut ui.View<Msg>| -> () from { draw }) {
+    for _i in 0..16u64 {
+        let _ = st.scene.step_with(state, mut st.shell, ui.OutlineText {}, draw)
+        if !st.scene.wants_frame_now() { break }
+    }
+    read_tree(mut st)
+}
+
+priv fn text_of(bytes: [u8], at: u32, len: u32) -> str {
+    let from = at.to_u64()
+    std.text.from_utf8_lossy(bytes[from..from + len.to_u64()])
+}
+
+priv fn read_tree<Msg>(mut st: Stage<Msg>) {
+    let raw = Vec.new<ui.engine.A11yNode>()
+    let removed = Vec.new<u64>()
+    let bytes = Vec.new<u8>()
+    let _ = st.scene.a11y.pack_full(mut raw, mut removed, mut bytes)
+    st.nodes.clear()
+    for n in raw {
+        st.nodes.push(Node {
+            id: n.id
+            parent: n.parent
+            role: n.role
+            flags: n.flags
+            pos: n.pos_in_set.to_u64()
+            of: n.set_size.to_u64()
+            name: text_of(bytes, n.label_at, n.label_len)
+            value: text_of(bytes, n.value_at, n.value_len)
+        })
+    }
+}
+
+priv fn role_name(raw: u8) -> str {
+    let i = raw.to_u64()
+    if i < ROLES.len() { ROLES[i].clone() } else { "role_$i" }
+}
+
+priv fn known_role(name: str) -> bool {
+    for r in ROLES { if r == name { break true } } else { false }
+}
+
+priv fn role_list() -> str {
+    let out = ""
+    for r in ROLES {
+        if out.len() > 0 { out.push(", ") }
+        out.push(r)
+    }
+    out
+}
+
+priv fn hex_id(id: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = std.bytes.Bytes.new()
+    for i in 0..16u64 { out.push_byte(digits.byte((id >> (60 - i * 4)) & 15)) }
+    out.to_str() ?? ""
+}
+
+/// Follows view keys the way `ui.key("root").child("add")` does. `#3` is a row's index.
+priv fn path_id(path: str) -> Option<u64> {
+    let at = ui.Id.none()
+    for part in path.split("/") {
+        if part.len() == 0 { return .None }
+        if at.is_none() { at = ui.key(part); continue }
+        if part.byte(0) == '#' {
+            let ix = std.num.parse_u64(part[1..]) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+            at = at.index(ix)
+        } else { at = at.child(part) }
+    }
+    .Some(at.bits)
+}
+
+priv fn is_control(role: u8) -> bool {
+    role == ui.engine.Role.Button.raw() || role == ui.engine.Role.TextField.raw()
+        || role == ui.engine.Role.Switch.raw() || role == ui.engine.Role.RadioButton.raw()
+}
+
+priv fn flag(on: bool) -> Option<bool> { if on { .Some(true) } else { .None } }
+
+priv fn has_checked(n: Node) -> bool {
+    n.role == ui.engine.Role.Switch.raw() || n.role == ui.engine.Role.RadioButton.raw() || (n.flags & ui.CHECKED) != 0
+}
+
+priv fn info(n: Node, focus: u64) -> NodeInfo {
+    NodeInfo {
+        id: hex_id(n.id)
+        role: role_name(n.role)
+        name: n.name.clone()
+        value: if n.value.len() > 0 || n.role == ui.engine.Role.TextField.raw() { .Some(n.value.clone()) } else { .None }
+        checked: if has_checked(n) { .Some((n.flags & ui.CHECKED) != 0) } else { .None }
+        selected: flag((n.flags & ui.SELECTED) != 0)
+        expanded: flag((n.flags & ui.EXPANDED) != 0)
+        disabled: flag((n.flags & ui.DISABLED) != 0)
+        read_only: flag((n.flags & ui.READ_ONLY) != 0)
+        focused: flag(n.id == focus)
+        pos: if n.of > 0 { .Some(n.pos) } else { .None }
+        of: if n.of > 0 { .Some(n.of) } else { .None }
+    }
+}
+
+priv fn children_of(nodes: Vec<Node>, parent: u64, focus: u64) -> Vec<NodeInfo> {
+    let out = Vec.new<NodeInfo>()
+    for n in nodes {
+        if n.parent != parent || n.id == parent { continue }
+        let item = info(n, focus)
+        item.children = children_of(nodes, n.id, focus)
+        out.push(move item)
+    }
+    out
+}
+
+/// Every node `s` matches, in tree order, before `index` is applied.
+priv fn matching(nodes: Vec<Node>, s: Selector, id: Option<u64>) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        if id is .Some(want) && n.id != want { continue }
+        if s.role is .Some(want) && role_name(n.role) != want { continue }
+        if s.name is .Some(want) && n.name != want { continue }
+        if s.name_contains is .Some(want) && !n.name.contains(want) { continue }
+        if s.text is .Some(want) && n.name != want && n.value != want { continue }
+        if s.text_contains is .Some(want) && !n.name.contains(want) && !n.value.contains(want) { continue }
+        out.push(i)
+    }
+    out
+}
+
+priv fn listed(nodes: Vec<Node>, hits: Vec<u64>, focus: u64) -> Vec<NodeInfo> {
+    let out = Vec.new<NodeInfo>()
+    for i in hits {
+        if out.len() == MAX_CANDIDATES { break }
+        out.push(info(nodes[i], focus))
+    }
+    out
+}
+
+/// `listed`, with a named sibling on each, so three "Remove" buttons can be told apart.
+priv fn listed_near(nodes: Vec<Node>, hits: Vec<u64>, focus: u64) -> Vec<NodeInfo> {
+    let out = listed(nodes, hits, focus)
+    for k in 0..out.len() {
+        let own = nodes[hits[k]]
+        for n in nodes {
+            if n.parent != own.parent || n.id == own.id || n.name.len() == 0 || n.name == own.name { continue }
+            out[k].near = .Some(n.name.clone())
+            break
+        }
+    }
+    out
+}
+
+/// What the caller may have meant: the same role under other names, else the same name under other
+/// roles, else every control.
+priv fn nearest(nodes: Vec<Node>, s: Selector) -> Vec<u64> {
+    if s.role.is_some() {
+        let same = matching(nodes, Selector { role: s.role.clone() }, .None)
+        if same.len() > 0 { return same }
+    }
+    if s.name.is_some() {
+        let same = matching(nodes, Selector { name: s.name.clone() }, .None)
+        if same.len() > 0 { return same }
+    }
+    let out = Vec.new<u64>()
+    for i in 0..nodes.len() {
+        if is_control(nodes[i].role) { out.push(i) }
+    }
+    out
+}
+
+priv fn bad(message: str) -> Failure { Failure { code: "bad_request", message: message.clone() } }
+
+/// The node ids `id` and `path` ask for, checked for form; also refuses unknown roles.
+priv fn wanted_id(s: Selector) -> Option<u64> fails { Failure } {
+    if s.role is .Some(r) && !known_role(r) {
+        fail bad("unknown role ${std.json.encode(r)}; roles are ${role_list()}")
+    }
+    if s.id.is_some() && s.path.is_some() { fail bad("give id or path, not both") }
+    if s.id is .Some(text) {
+        let id: u64 = 0
+        if text.len() != 16 { fail bad("id must be 16 hex digits, as printed by tree") }
+        for i in 0..16u64 {
+            let c = text.byte(i)
+            let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else {
+                fail bad("id must be 16 lowercase hex digits, as printed by tree")
+            }
+            id = (id << 4) | d.to_u64()
+        }
+        return .Some(id)
+    }
+    if s.path is .Some(p) {
+        let .Some(id) = path_id(p) else { fail bad("path must look like root/buttons/add or rows/#2") }
+        return .Some(id)
+    }
+    .None
+}
+
+priv fn all_matches<Msg>(st: Stage<Msg>, s: Selector) -> Vec<u64> fails { Failure } {
+    let hits = matching(st.nodes, s, wanted_id(s)?)
+    let .Some(i) = s.index else { return hits }
+    if i < hits.len() { [hits[i]] } else { [] }
+}
+
+/// Exactly one node, or a failure that says what else was there.
+priv fn resolve<Msg>(st: Stage<Msg>, s: Selector) -> u64 fails { Failure } {
+    let focus = st.scene.focused().bits
+    let hits = matching(st.nodes, s, wanted_id(s)?)
+    if hits.len() == 0 {
+        fail Failure {
+            code: "no_match", message: "no node matches ${s.show()}"
+            candidates: listed(st.nodes, nearest(st.nodes, s), focus)
+        }
+    }
+    if s.index is .Some(i) {
+        if i < hits.len() { return hits[i] }
+        fail Failure {
+            code: "no_match", message: "index $i is out of range: ${hits.len()} matched"
+            candidates: listed_near(st.nodes, hits, focus)
+        }
+    }
+    if hits.len() > 1 {
+        fail Failure {
+            code: "ambiguous", message: "${hits.len()} nodes match ${s.show()}; add path, id or index"
+            candidates: listed_near(st.nodes, hits, focus)
+        }
+    }
+    hits[0]
+}
+
+priv fn refuse(code: str, message: str, n: Node) -> Failure {
+    Failure { code: code.clone(), message: message.clone(), candidates: [info(n, 0)] }
+}
+
+priv fn require_running<Msg>(st: Stage<Msg>) fails { Failure } {
+    if st.scene.quit { fail Failure { code: "app_quit", message: "the app has quit" } }
+}
+
+/// Finds an enabled control and returns its node. Text and plain containers are refused here, since
+/// `ui.Scene` would ignore the input without a word.
+priv fn control<Msg>(st: Stage<Msg>, s: Selector) -> Node fails { Failure } {
+    if s.is_empty() { fail bad("a selector is required") }
+    let n = st.nodes[resolve(st, s)?].clone()
+    if (n.flags & ui.DISABLED) != 0 { fail refuse("disabled", "${role_name(n.role)} ${std.json.encode(n.name)} is disabled", n) }
+    if st.scene.control(ui.Id { bits: n.id }).is_none() {
+        if is_control(n.role) {
+            fail refuse("unreachable", "${role_name(n.role)} ${std.json.encode(n.name)} is scrolled out of view or covered", n)
+        }
+        fail refuse("not_actionable", "${role_name(n.role)} ${std.json.encode(n.name)} takes no input", n)
+    }
+    n
+}
+
+priv fn click<S, Msg: std.Clone + std.Storable>(
+    mut st: Stage<Msg>, mut state: S, s: Selector,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> NodeInfo fails { Failure } {
+    require_running(st)?
+    let n = control(st, s)?
+    let before = info(n, st.scene.focused().bits)
+    let id = ui.Id { bits: n.id }
+    let ev: ui.Input = if n.role == ui.engine.Role.TextField.raw() { .Focus { id } } else { .Activate { id } }
+    st.scene.input_with(mut state, ev, draw, on)
+    settle(mut st, state, draw)
+    before
+}
+
+/// Moves focus to the selected control, or keeps the current focus when `s` is empty.
+priv fn focus_for<S, Msg: std.Clone + std.Storable>(
+    mut st: Stage<Msg>, mut state: S, s: Selector,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) fails { Failure } {
+    if s.is_empty() { return }
+    let n = control(st, s)?
+    // Refocusing a field would move its caret.
+    if st.scene.focused().bits == n.id { return }
+    st.scene.input_with(mut state, .Focus { id: ui.Id { bits: n.id } }, draw, on)
+    settle(mut st, state, draw)
+}
+
+priv fn focused_info<Msg>(st: Stage<Msg>) -> Option<NodeInfo> {
+    let focus = st.scene.focused().bits
+    for n in st.nodes { if n.id == focus && focus != 0 { return .Some(info(n, focus)) } }
+    .None
+}
+
+priv fn type_text<S, Msg: std.Clone + std.Storable>(
+    mut st: Stage<Msg>, mut state: S, s: Selector, text: str, clear: bool,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> Option<NodeInfo> fails { Failure } {
+    require_running(st)?
+    if !s.is_empty() {
+        let n = control(st, s)?
+        if n.role != ui.engine.Role.TextField.raw() {
+            fail refuse("not_editable", "${role_name(n.role)} ${std.json.encode(n.name)} is not a text field", n)
+        }
+    }
+    focus_for(mut st, mut state, s, draw, on)?
+    let focus = st.scene.focused()
+    let target = focused_info(st)
+    let editable = st.scene.field_route(focus) is .Some(r) && r.kind is .SingleLine
+    if !editable || (target is .Some(t) && t.read_only.is_some()) {
+        fail Failure {
+            code: "not_editable"
+            message: if focus.is_none() { "nothing has focus; give type a selector" } else { "the focused node is not an editable single-line field" }
+            candidates: if target is .Some(t) { [t.clone()] } else { [] }
+        }
+    }
+    if clear {
+        st.scene.input_with(mut state, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, draw, on)
+        if text.len() == 0 { st.scene.input_with(mut state, .Key { key: .Backspace }, draw, on) }
+    }
+    if text.len() > 0 { st.scene.input_with(mut state, .Commit { text: text.clone() }, draw, on) }
+    settle(mut st, state, draw)
+    target
+}
+
+priv fn press<S, Msg: std.Clone + std.Storable>(
+    mut st: Stage<Msg>, mut state: S, s: Selector, chord: str,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> Option<NodeInfo> fails { Failure } {
+    require_running(st)?
+    let .Some(c) = parse_chord(chord) else { fail bad("cannot read chord ${std.json.encode(chord)}") }
+    focus_for(mut st, mut state, s, draw, on)?
+    let target = focused_info(st)
+    st.scene.input_with(mut state, .Key { key: c.key, mods: c.mods }, draw, on)
+    settle(mut st, state, draw)
+    target
+}
+
+/// Turns the wheel by `dy` points over the middle of the selected node; positive reveals what is
+/// below. A `v.scroll` keeps its hidden rows in the tree, but pkg/ui sends them no input until they
+/// are scrolled into view.
+priv fn scroll<S, Msg: std.Clone + std.Storable>(
+    mut st: Stage<Msg>, mut state: S, s: Selector, dy: f64,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> NodeInfo fails { Failure } {
+    require_running(st)?
+    if s.is_empty() { fail bad("a selector is required") }
+    let n = st.nodes[resolve(st, s)?].clone()
+    let .Some(r) = st.scene.rect_of(ui.Id { bits: n.id }) else {
+        fail refuse("not_actionable", "${role_name(n.role)} ${std.json.encode(n.name)} is not on screen", n)
+    }
+    let before = info(n, st.scene.focused().bits)
+    st.scene.input_with(mut state, .Wheel { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0, dy: dy.to_f32() }, draw, on)
+    settle(mut st, state, draw)
+    before
+}
+
+/// Moves the virtual clock, stopping at each timer on the way so timers that set timers fire in order.
+priv fn advance<S, Msg: std.Clone + std.Storable>(
+    mut st: Stage<Msg>, mut state: S, ms: u64,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) fails { Failure } {
+    require_running(st)?
+    if ms > MAX_ADVANCE_MS { fail bad("ms must be at most $MAX_ADVANCE_MS") }
+    let until = st.scene.now_ns + ms * 1_000_000
+    while !st.scene.quit {
+        let due = st.scene.next_deadline_ns() ?? until
+        let now = std.num.max(std.num.min(due, until), st.scene.now_ns)
+        let last = due > until || (due == until && st.scene.next_deadline_ns().is_none())
+        st.scene.input_with(mut state, .Tick { now_ns: now }, draw, on)
+        settle(mut st, state, draw)
+        if last { break }
+    }
+}
+
+/// The checks `expect` can make on a single node, beyond finding it.
+struct Want {
+    value: Option<str> = .None
+    checked: Option<bool> = .None
+    selected: Option<bool> = .None
+    disabled: Option<bool> = .None
+    focused: Option<bool> = .None
+}
+
+priv fn check_flag(mut out: Vec<str>, label: str, want: Option<bool>, got: bool) {
+    if want is .Some(w) && w != got { out.push("$label is $got, expected $w") }
+}
+
+priv fn expect<Msg>(st: Stage<Msg>, s: Selector, count: Option<u64>, absent: bool, want: Want, quit: Option<bool>) -> u64 fails { Failure } {
+    let focus = st.scene.focused().bits
+    if quit is .Some(q) && q != st.scene.quit {
+        fail Failure { code: "expect_failed", message: if q { "the app has not quit" } else { "the app has quit" } }
+    }
+    let single = want.value.is_some() || want.checked.is_some() || want.selected.is_some() || want.disabled.is_some() || want.focused.is_some()
+    if s.is_empty() {
+        if quit.is_some() && !single && count.is_none() && !absent { return 0 }
+        fail bad("expect needs a selector")
+    }
+    if (single && (absent || count.is_some())) || (absent && count.is_some()) {
+        fail bad("count, absent and state checks cannot be combined")
+    }
+    if single {
+        let n = st.nodes[resolve(st, s)?]
+        let wrong = Vec.new<str>()
+        if want.value is .Some(v) && v != n.value {
+            wrong.push("value is ${std.json.encode(n.value)}, expected ${std.json.encode(v)}")
+        }
+        check_flag(mut wrong, "checked", want.checked, (n.flags & ui.CHECKED) != 0)
+        check_flag(mut wrong, "selected", want.selected, (n.flags & ui.SELECTED) != 0)
+        check_flag(mut wrong, "disabled", want.disabled, (n.flags & ui.DISABLED) != 0)
+        check_flag(mut wrong, "focused", want.focused, n.id == focus)
+        if wrong.len() == 0 { return 1 }
+        fail refuse("expect_failed", "${role_name(n.role)} ${std.json.encode(n.name)}: ${std.text.join(wrong, "; ")}", n)
+    }
+    let hits = all_matches(st, s)?
+    let n = hits.len()
+    if absent {
+        if n == 0 { return 0 }
+        fail Failure { code: "expect_failed", message: "expected no match for ${s.show()}, found $n", candidates: listed(st.nodes, hits, focus) }
+    }
+    if count is .Some(c) {
+        if n == c { return n }
+        fail Failure { code: "expect_failed", message: "expected $c matches for ${s.show()}, found $n", candidates: listed(st.nodes, hits, focus) }
+    }
+    if n > 0 { return n }
+    fail Failure {
+        code: "expect_failed", message: "no node matches ${s.show()}"
+        candidates: listed(st.nodes, nearest_text(st.nodes, s), focus)
+    }
+}
+
+/// For a missing text, the texts that are on screen say more than the buttons do.
+priv fn nearest_text(nodes: Vec<Node>, s: Selector) -> Vec<u64> {
+    if s.text.is_some() || s.text_contains.is_some() {
+        let texts = matching(nodes, Selector { role: .Some("text") }, .None)
+        if texts.len() > 0 { return texts }
+    }
+    nearest(nodes, s)
+}
+
+/// `seq` from a line that may not decode, so the client can still pair the error with its request.
+priv fn seq_of(line: [u8]) -> u64 {
+    std.json.Cursor.new(line).u64_or("seq", 0) ?? 0
+}
+
+priv fn run<S, Msg: std.Clone + std.Storable>(
+    mut st: Stage<Msg>, mut state: S, move req: Request,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> Reply fails { Failure } {
+    match move req {
+        .Tree { seq } => Reply { seq, ok: true, tree: .Some(children_of(st.nodes, 0, st.scene.focused().bits)) }
+        .Click { seq, id, path, role, name, name_contains, index } => {
+            let s = Selector { id, path, role, name, name_contains, index }
+            Reply { seq, ok: true, target: .Some(click(mut st, mut state, s, draw, on)?) }
+        }
+        .Type { seq, text, clear, id, path, role, name, name_contains, index } => {
+            let s = Selector { id, path, role, name, name_contains, index }
+            Reply { seq, ok: true, target: type_text(mut st, mut state, s, text, clear, draw, on)? }
+        }
+        .Key { seq, chord, id, path, role, name, name_contains, index } => {
+            let s = Selector { id, path, role, name, name_contains, index }
+            let target = press(mut st, mut state, s, chord, draw, on)?
+            Reply { seq, ok: true, target, handled: .Some(st.scene.key_handled) }
+        }
+        .Expect { seq, id, path, role, name, name_contains, index, text, text_contains, count, absent, value, checked, selected, disabled, focused, quit } => {
+            let s = Selector { id, path, role, name, name_contains, index, text, text_contains }
+            let want = Want { value, checked, selected, disabled, focused }
+            Reply { seq, ok: true, matches: .Some(expect(st, s, count, absent ?? false, want, quit)?) }
+        }
+        .Scroll { seq, dy, id, path, role, name, name_contains, index } => {
+            let s = Selector { id, path, role, name, name_contains, index }
+            Reply { seq, ok: true, target: .Some(scroll(mut st, mut state, s, dy, draw, on)?) }
+        }
+        .Advance { seq, ms } => {
+            advance(mut st, mut state, ms, draw, on)?
+            Reply { seq, ok: true }
+        }
+        .Quit { seq } => Reply { seq, ok: true }
+    }
+}
+
+/// Answers one request line. `done` is true once the client has asked to quit.
+pub fn Stage.handle<S, Msg: std.Clone + std.Storable>(
+    mut st: Stage<Msg>, mut state: S, line: [u8],
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+) -> (str, bool) {
+    let seq = seq_of(line)
+    let done = false
+    let reply = match try std.json.decode_bytes<Request>(line) {
+        .Err(e) => Reply { seq, ok: false, error: .Some(bad(
+            if e.field is .Some(f) && f == "op" { "op must be one of tree, click, type, key, scroll, expect, advance, quit" }
+            else { e.format_in(line) }
+        )) }
+        .Ok(req) => {
+            done = req is .Quit { .. }
+            try { run(mut st, mut state, move req, draw, on)? } catch {
+                e => Reply { seq, ok: false, error: .Some(e) }
+            }
+        }
+    }
+    if st.scene.quit { reply.app_quit = .Some(true) }
+    (std.json.encode(reply), done)
+}

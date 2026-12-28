@@ -1,0 +1,131 @@
+/// The wire types. One JSON object per line in, one per line out; `docs/protocol.md` is the
+/// reference for clients.
+namespace stagehand
+
+/// Bumped when a change would break an existing client or scenario file.
+pub const PROTOCOL: u64 = 1
+
+/// A request line, tagged by `op`. Every variant refuses keys it does not know, so a misspelt
+/// selector fails instead of quietly matching more than it should.
+@derive(std.Json)
+@std.Json(tag: "op", rename_all: "lowercase", deny_unknown_fields)
+pub enum Request {
+    Tree { seq: u64 = 0 }
+    Click {
+        seq: u64 = 0
+        id: Option<str> = .None, path: Option<str> = .None, role: Option<str> = .None
+        name: Option<str> = .None, name_contains: Option<str> = .None, index: Option<u64> = .None
+    }
+    Type {
+        seq: u64 = 0
+        text: str
+        clear: bool = false
+        id: Option<str> = .None, path: Option<str> = .None, role: Option<str> = .None
+        name: Option<str> = .None, name_contains: Option<str> = .None, index: Option<u64> = .None
+    }
+    Key {
+        seq: u64 = 0
+        chord: str
+        id: Option<str> = .None, path: Option<str> = .None, role: Option<str> = .None
+        name: Option<str> = .None, name_contains: Option<str> = .None, index: Option<u64> = .None
+    }
+    Expect {
+        seq: u64 = 0
+        id: Option<str> = .None, path: Option<str> = .None, role: Option<str> = .None
+        name: Option<str> = .None, name_contains: Option<str> = .None, index: Option<u64> = .None
+        text: Option<str> = .None, text_contains: Option<str> = .None
+        count: Option<u64> = .None, absent: Option<bool> = .None
+        value: Option<str> = .None, checked: Option<bool> = .None, selected: Option<bool> = .None
+        disabled: Option<bool> = .None, focused: Option<bool> = .None, quit: Option<bool> = .None
+    }
+    Scroll {
+        seq: u64 = 0
+        dy: f64
+        id: Option<str> = .None, path: Option<str> = .None, role: Option<str> = .None
+        name: Option<str> = .None, name_contains: Option<str> = .None, index: Option<u64> = .None
+    }
+    Advance { seq: u64 = 0, ms: u64 }
+    Quit { seq: u64 = 0 }
+}
+
+/// One accessibility node as clients see it. States that are off are left out, except `checked`,
+/// which switches and radio buttons always carry.
+@derive(std.Json)
+pub struct NodeInfo {
+    id: str
+    role: str
+    name: str
+    @std.Json(omit_empty) value: Option<str> = .None
+    @std.Json(omit_empty) checked: Option<bool> = .None
+    @std.Json(omit_empty) selected: Option<bool> = .None
+    @std.Json(omit_empty) expanded: Option<bool> = .None
+    @std.Json(omit_empty) disabled: Option<bool> = .None
+    @std.Json(omit_empty) read_only: Option<bool> = .None
+    @std.Json(omit_empty) focused: Option<bool> = .None
+    /// A list row's 1-based position and the whole list's length, realized or not.
+    @std.Json(omit_empty) pos: Option<u64> = .None
+    @std.Json(omit_empty) of: Option<u64> = .None
+    /// Only on the candidates of an `ambiguous` error: a named sibling, to tell them apart.
+    @std.Json(omit_empty) near: Option<str> = .None
+    @std.Json(omit_empty) children: Vec<NodeInfo> = []
+}
+
+@derive(std.Json)
+pub struct Failure {
+    code: str
+    message: str
+    /// The nodes that clashed, or the nearest ones when nothing matched.
+    @std.Json(omit_empty) candidates: Vec<NodeInfo> = []
+}
+
+@derive(std.Json)
+pub struct Reply {
+    seq: u64
+    ok: bool
+    @std.Json(omit_empty) error: Option<Failure> = .None
+    /// The node an action hit, as it was before the action.
+    @std.Json(omit_empty) target: Option<NodeInfo> = .None
+    @std.Json(omit_empty) tree: Option<Vec<NodeInfo>> = .None
+    @std.Json(omit_empty) matches: Option<u64> = .None
+    @std.Json(omit_empty) handled: Option<bool> = .None
+    /// The app asked to quit. Later actions are refused.
+    @std.Json(omit_empty) app_quit: Option<bool> = .None
+}
+
+/// How a request names one node. All given parts must hold; `index` then picks among the matches.
+struct Selector {
+    id: Option<str> = .None
+    path: Option<str> = .None
+    role: Option<str> = .None
+    name: Option<str> = .None
+    name_contains: Option<str> = .None
+    index: Option<u64> = .None
+    text: Option<str> = .None
+    text_contains: Option<str> = .None
+}
+
+fn Selector.is_empty(s: Selector) -> bool {
+    s.id.is_none() && s.path.is_none() && s.role.is_none() && s.name.is_none()
+        && s.name_contains.is_none() && s.index.is_none() && s.text.is_none() && s.text_contains.is_none()
+}
+
+priv fn put_part(mut out: str, label: str, part: Option<str>) {
+    let .Some(v) = part else { return }
+    if out.len() > 0 { out.push(" ") }
+    out.push("$label=")
+    out.push(std.json.encode(v))
+}
+
+/// The selector as it reads in messages: `role="button" name="Add one"`.
+fn Selector.show(s: Selector) -> str {
+    let out = ""
+    put_part(mut out, "id", s.id)
+    put_part(mut out, "path", s.path)
+    put_part(mut out, "role", s.role)
+    put_part(mut out, "name", s.name)
+    put_part(mut out, "name_contains", s.name_contains)
+    put_part(mut out, "text", s.text)
+    put_part(mut out, "text_contains", s.text_contains)
+    if s.index is .Some(i) { out.push(if out.len() > 0 { " index=$i" } else { "index=$i" }) }
+    if out.len() == 0 { "any node" } else { out }
+}

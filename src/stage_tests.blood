@@ -1,0 +1,148 @@
+namespace stagehand.stage_tests
+
+enum Msg { Hit { row: u64 }, Text { text: str }, Start, Tick, Submit, Leave }
+
+struct Form {
+    hits: Vec<u64> = []
+    text: str = ""
+    ticks: u64 = 0
+    submitted: u64 = 0
+    long: bool = false
+}
+
+priv fn draw(s: Form, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.text("ticks", "ticks ${s.ticks}", ui.StyleId.none())
+        v.text("submitted", "submitted ${s.submitted}", ui.StyleId.none())
+        v.field("text", "Note", s.text, ui.FieldSpec {}, { move text => .Text { text: move text } })
+        v.on_key(.Enter, ui.Mods {}, .Submit)
+        v.button("start", "Start", .Start)
+        v.button("leave", "Leave", .Leave)
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Submit)
+        if s.long {
+            v.scroll("rows", ui.Box { h: .Fixed(100.0) }) { mut v =>
+                for i in 0..40u64 {
+                    v.row_ix(i, ui.Box {}) { mut v => v.button("open", "Open $i", .Hit { row: i }) }
+                }
+            }
+        }
+    }
+}
+
+priv fn on(mut s: Form, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Hit { row } => s.hits.push(row)
+        .Text { text } => s.text = move text
+        .Start => cmds.after(std.time.millis(100), .Tick)
+        .Tick => {
+            s.ticks += 1
+            if s.ticks < 3 { cmds.after(std.time.millis(100), .Tick) }
+        }
+        .Submit => s.submitted += 1
+        .Leave => cmds.quit()
+    }
+    move cmds
+}
+
+priv fn ask(mut st: stagehand.Stage<Msg>, mut s: Form, line: str) -> str {
+    let (reply, _) = st.handle(mut s, line, draw, on)
+    reply
+}
+
+priv fn ok(reply: str) -> bool { reply.contains("\"ok\":true") }
+
+priv fn failed(reply: str, code: str) -> bool { reply.contains("\"ok\":false") && reply.contains("\"code\":\"$code\"") }
+
+test "a timer that sets a timer fires in order within one advance" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    assert ok(ask(mut st, mut s, r#"{"op":"click","name":"Start"}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"advance","ms":99}"#))
+    assert s.ticks == 0
+    assert ok(ask(mut st, mut s, r#"{"op":"advance","ms":101}"#))
+    assert s.ticks == 2
+    assert ok(ask(mut st, mut s, r#"{"op":"advance","ms":5000}"#))
+    assert s.ticks == 3
+    assert failed(ask(mut st, mut s, r#"{"op":"advance","ms":99999999999}"#), "bad_request")
+}
+
+test "a row scrolled out of view is unreachable until scroll brings it in" {
+    let s = Form { long: true }
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    assert ok(ask(mut st, mut s, r#"{"op":"expect","name":"Open 0"}"#))
+    assert failed(ask(mut st, mut s, r#"{"op":"click","name":"Open 39"}"#), "unreachable")
+    assert ok(ask(mut st, mut s, r#"{"op":"scroll","role":"scroll_area","dy":100000}"#))
+    assert failed(ask(mut st, mut s, r#"{"op":"click","name":"Open 0"}"#), "unreachable")
+    assert ok(ask(mut st, mut s, r#"{"op":"click","path":"root/rows/#39/open"}"#))
+    assert s.hits.len() == 1 && s.hits[0] == 39
+}
+
+test "chords reach focused controls and window shortcuts" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    assert ask(mut st, mut s, r#"{"op":"key","chord":"cmd+k"}"#).contains("\"handled\":true")
+    assert s.submitted == 1
+    assert ok(ask(mut st, mut s, r#"{"op":"key","chord":"H","role":"text_field"}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"key","chord":"shift+i"}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"key","chord":"plus"}"#))
+    assert s.text == "HI+"
+    assert ok(ask(mut st, mut s, r#"{"op":"key","chord":"enter"}"#))
+    assert s.submitted == 2
+    assert ask(mut st, mut s, r#"{"op":"key","chord":"f5"}"#).contains("\"handled\":false")
+    for bad in ["", "hyper+x", "f13", "nope", "cmd+"] {
+        assert failed(ask(mut st, mut s, "{\"op\":\"key\",\"chord\":\"$bad\"}"), "bad_request")
+    }
+}
+
+test "typing appends at the caret, clear replaces, and buttons are not typed into" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    assert failed(ask(mut st, mut s, r#"{"op":"type","text":"x"}"#), "not_editable")
+    assert ok(ask(mut st, mut s, r#"{"op":"type","role":"text_field","text":"ab"}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"type","role":"text_field","text":"cd"}"#))
+    assert s.text == "abcd"
+    assert failed(ask(mut st, mut s, r#"{"op":"type","name":"Start","text":"x"}"#), "not_editable")
+    assert ok(ask(mut st, mut s, r#"{"op":"expect","role":"text_field","focused":true}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"type","text":"é","clear":true}"#))
+    assert s.text == "é"
+    assert ok(ask(mut st, mut s, r#"{"op":"type","text":"","clear":true}"#))
+    assert s.text == ""
+}
+
+test "a request that could be misread is refused" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    for line in [
+        "{}", "[]", "{", "null", r#"{"op":"launch"}"#, r#"{"op":"click"}"#,
+        r#"{"op":"click","nmae":"Start"}"#, r#"{"op":"click","role":"buton"}"#,
+        r#"{"op":"click","id":"12"}"#, r#"{"op":"click","id":"zzzzzzzzzzzzzzzz"}"#,
+        r#"{"op":"click","path":"root//start"}"#, r#"{"op":"click","path":"root/#x"}"#,
+        r#"{"op":"click","path":"root/start","id":"0000000000000000"}"#,
+        r#"{"op":"expect"}"#, r#"{"op":"expect","role":"button","count":1,"absent":true}"#,
+        r#"{"op":"expect","role":"button","index":0,"checked":false,"count":1}"#,
+    ] { assert failed(ask(mut st, mut s, line), "bad_request") }
+    assert ask(mut st, mut s, r#"{"op":"click","seq":7,"nmae":"Start"}"#).contains("\"seq\":7")
+    assert s.ticks == 0
+}
+
+test "after the app quits, actions are refused and the last tree can still be read" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    assert failed(ask(mut st, mut s, r#"{"op":"expect","quit":true}"#), "expect_failed")
+    assert ask(mut st, mut s, r#"{"op":"click","name":"Leave"}"#).contains("\"app_quit\":true")
+    assert failed(ask(mut st, mut s, r#"{"op":"click","name":"Start"}"#), "app_quit")
+    assert ok(ask(mut st, mut s, r#"{"op":"expect","quit":true}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"tree"}"#))
+}
+
+test "serve greets, answers each line, and stops at quit" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("{\"op\":\"expect\",\"seq\":1,\"text\":\"ticks 0\"}\n\n{\"op\":\"quit\",\"seq\":2}\n{\"op\":\"tree\",\"seq\":3}\n")
+        assert stagehand.serve(300.0, 300.0, Form {}, draw, on) == 0
+        let out = std.sys.Stdio.Capture.stdout_text()?.lines()
+        assert out.len() == 3
+        assert out[0] == r#"{"event":"ready","protocol":1}"#
+        assert out[1] == r#"{"seq":1,"ok":true,"matches":1}"#
+        assert out[2] == r#"{"seq":2,"ok":true}"#
+    }
+}
