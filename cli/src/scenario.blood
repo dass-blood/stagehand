@@ -1,0 +1,126 @@
+/// `stagehand run`: a fresh app, one scenario file, and a report.
+namespace stagehand.cli
+
+const SCENARIO_VERSION: u64 = 1
+const STEP_OPS: [str; 7] = ["click", "type", "key", "scroll", "expect", "advance", "tree"]
+
+priv fn refuse(path: str, why: str) -> Problem { Problem { code: "bad_request", message: "$path: $why" } }
+
+/// The steps in `text`, which came from `path`. Unknown selectors and the like are the app's to
+/// refuse; this only checks the frame around them.
+fn parse_scenario(path: str, text: [u8]) -> Vec<std.json.Value> fails { Problem } {
+    let doc = std.json.decode_value_bytes(text, std.json.MAX_VALUE_DEPTH) catch {
+        bad => fail Problem { code: "bad_request", message: "$path is not JSON: ${bad.format_in(text)}" }
+    }
+    if u64_at(doc, "stagehand") != .Some(SCENARIO_VERSION) {
+        fail refuse(path, "expected an object with \"stagehand\": $SCENARIO_VERSION")
+    }
+    if doc is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if keys[i] != "stagehand" && keys[i] != "steps" { fail refuse(path, "unknown key '${keys[i]}'") }
+        }
+    }
+    let steps: Vec<std.json.Value> = []
+    if doc.get_view("steps") is .Some(list) && list is .List { items } {
+        for i in 0..items.len() {
+            let step = items[i]
+            if !has(STEP_OPS, text_at(step, "op")) {
+                fail refuse(path, "step ${i + 1} needs an op: ${std.text.join(STEP_OPS.to_vec(), ", ")}")
+            }
+            if step.get_view("seq").is_some() { fail refuse(path, "step ${i + 1} must not set seq") }
+            steps.push(step.clone())
+        }
+    }
+    if steps.is_empty() { fail refuse(path, "steps must be a non-empty list") }
+    steps
+}
+
+fn load_scenario(path: str) -> Vec<std.json.Value> needs { std.sys.Fs } fails { Problem } {
+    let text = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => fail Problem { code: "bad_request", message: "cannot read $path: ${kind.message()}" }
+    }
+    parse_scenario(path, text)?
+}
+
+fn scenario_text(steps: Vec<std.json.Value>) -> str {
+    let doc = std.json.object()
+    doc.push("stagehand", std.json.Value.from_u64(SCENARIO_VERSION))
+    doc.push("steps", list_of(steps))
+    let text = std.json.encode_pretty(doc.finish())
+    "$text\n"
+}
+
+priv struct Report {
+    json: bool
+    steps: Vec<std.json.Value> = []
+    passed: u64 = 0
+}
+
+/// Records how step `req` went. Returns whether it passed.
+priv fn Report.note(mut r: Report, req: std.json.Value, reply: std.json.Value) -> bool
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ok = bool_at(reply, "ok")
+    let step = r.steps.len() + 1
+    if ok { r.passed += 1 }
+    let row = std.json.object()
+    row.push("step", std.json.Value.from_u64(step))
+    row.push("request", req)
+    copy_members(mut row, reply, "")
+    r.steps.push(row.finish())
+    if !r.json {
+        let label = if ok { "ok  " } else { "FAIL" }
+        let pad = if step < 10 { "  " } else if step < 100 { " " } else { "" }
+        say("$label $pad$step  ${show_request(req)}")?
+        if reply.get_view("error") is .Some(error) { say(indent(show_error(error), "          "))? }
+    }
+    ok
+}
+
+/// Plays `steps` on `app`, stopping at the first that fails. Returns that reply, or `.None`.
+priv fn play(mut app: App, steps: Vec<std.json.Value>, mut report: Report) -> Option<std.json.Value>
+    needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    for step in steps {
+        let reply = app.request(step) catch { p => p.reply() }
+        if !report.note(step, reply)? { return .Some(reply) }
+    }
+    // After a failed step, how the app leaves is not news.
+    try { app.stop()?; .None } catch {
+        p => {
+            let reply = p.reply()
+            if !report.json { say(show_error(error_of(reply)))? }
+            .Some(reply)
+        }
+    }
+}
+
+fn run(program: str, args: Vec<str>, timeout: f64, path: str, json: bool) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let steps = load_scenario(path)?
+    let report = Report { json }
+    let failed: Option<std.json.Value> = match move (try App.open(program, args, timeout)) {
+        .Ok(app) => {
+            defer App.kill(move app)
+            play(mut app, steps, mut report)?
+        }
+        .Err(p) => {
+            let reply = p.reply()
+            if !json { say(show_error(error_of(reply)))? }
+            .Some(reply)
+        }
+    }
+    let code: u8 = if failed is .Some(reply) { exit_code(reply) } else { 0 }
+    if !json {
+        let verdict = if code == 0 { "passed" } else { "failed" }
+        say("$verdict: ${report.passed} of ${steps.len()} steps, $path")?
+        return code
+    }
+    let summary = std.json.object()
+    summary.push("ok", .Bool { value: code == 0 })
+    summary.push("scenario", str_value(path))
+    summary.push("passed", std.json.Value.from_u64(report.passed))
+    summary.push("total", std.json.Value.from_u64(steps.len()))
+    summary.push("steps", list_of(report.steps))
+    if failed is .Some(reply) { summary.push("error", error_of(reply).clone()) }
+    say(std.json.encode_pretty(summary.finish()))?
+    code
+}

@@ -1,0 +1,341 @@
+/// Sessions: a detached broker process holds the app's pipes and takes the line protocol on a
+/// Unix socket, so an app outlives the command that started it.
+namespace stagehand.cli
+
+const RECORDED_OPS: [str; 6] = ["click", "type", "key", "scroll", "expect", "advance"]
+const PRIVATE_DIR: u32 = 448 // 0700
+const PRIVATE_FILE: u32 = 384 // 0600
+const BACKLOG: i32 = 128
+/// How often an idle broker empties the app's pipes, and how often while there is something in them.
+const IDLE_NS: u64 = 250_000_000
+const BUSY_NS: u64 = 5_000_000
+
+priv fn launch_failed(why: str) -> Problem { Problem { code: "launch_failed", message: why.clone() } }
+
+/// Where sockets, locks and logs live, created if missing. Another user could have made the one in the
+/// temp directory first, so it has to be closed to everyone else. Then being able to write to it
+/// shows it is ours, except for root, who can write anywhere and gets a parent only root can use.
+priv fn session_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let chosen = std.sys.Env.var_non_empty("STAGEHAND_DIR")
+    if chosen is .None && std.sys.Env.var_non_empty("XDG_RUNTIME_DIR") is .Some(runtime) {
+        chosen = .Some(std.path.join(runtime, "stagehand"))
+    }
+    let shared = chosen is .None
+    let uid = std.os.current_euid() ?? 0
+    let fallback = if uid == 0 { "/var/run/stagehand" } else { std.path.join(std.sys.temp_dir(), "stagehand-$uid") }
+    let dir = chosen ?? fallback
+    try {
+        if std.path.parent_view(dir) is .Some(parent) && parent.len() > 0 { std.sys.Fs.make_dir_all(parent)? }
+        let made = try { std.sys.Fs.create_dir_mode(dir, PRIVATE_DIR)?; true } catch {
+            std.sys.IoError { kind: .Exists, .. } => false
+            e => fail e
+        }
+        if shared && !made {
+            let st = std.sys.Fs.stat(dir)?
+            if !(st.kind is .Dir) || (st.mode & 63) != 0 { fail launch_failed("$dir is open to other users") }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail launch_failed("cannot use $dir: ${kind.message()}")
+        p => fail p
+    }
+    dir
+}
+
+fn is_session_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with(".") { return false }
+    for c in name.chars() {
+        if !std.text.is_alphanumeric(c) && c != 45 && c != 46 && c != 95 { return false }
+    }
+    true
+}
+
+priv fn session_path(name: str, suffix: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    if !is_session_name(name) { fail Problem { code: "bad_request", message: "bad session name: '$name'" } }
+    std.path.join(session_dir()?, "$name$suffix")
+}
+
+// --- the broker ------------------------------------------------------------------------------
+
+/// What the broker needs while it serves.
+linear struct Broker {
+    priv app: App
+    priv poller: std.sys.Poller
+    priv signals: view std.sys.SignalWatcher
+    priv timeout_ns: u64
+    priv record: Option<str>
+    priv steps: Vec<std.json.Value> = []
+    /// The reply that ended the session.
+    priv last: Option<str> = .None
+}
+
+@derive(Copy)
+priv enum Woke { Ready, Late, Signalled }
+
+/// Waits until `fd` is ready, `wait_ns` passes or a signal arrives, emptying the app's pipes
+/// meanwhile.
+priv fn wait_for(mut b: Broker, fd: std.os.Fd, interest: std.sys.InterestFlag, wait_ns: Option<u64>) -> Woke
+    needs { std.sys.Clock, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    let mine = std.sys.Token { raw: 1 }
+    std.sys.Poll.register_fd(mut b.poller, fd.borrow(), mine, std.sys.Interest.of(interest))?
+    defer { let _ = try std.sys.Poll.deregister_fd(mut b.poller, fd.borrow()) }
+    let start = std.sys.Clock.now()
+    let events: Vec<std.sys.PollEvent> = []
+    let pause = IDLE_NS
+    while true {
+        let left = pause
+        if wait_ns is .Some(limit) {
+            let spent = std.sys.Clock.now() - start
+            if spent >= limit { return .Late }
+            left = std.num.min(left, limit - spent)
+        }
+        let _ = std.sys.Poll.wait(mut b.poller, mut events, .Some(left))?
+        if std.sys.Signals.try_recv(b.signals)?.is_some() { return .Signalled }
+        for e in events { if e.token == mine { return .Ready } }
+        pause = if b.app.drain() { BUSY_NS } else { IDLE_NS }
+    }
+    .Late
+}
+
+/// Answers one request line. The flag is true when the session is over.
+priv fn answer(mut b: Broker, line: Vec<u8>) -> (std.json.Value, bool) needs { std.sys.Clock, std.sys.Fs } {
+    let req = std.json.decode_value_bytes(line, std.json.MAX_VALUE_DEPTH) catch { std.json.Bad { .. } => .Null }
+    if !req.is_object() {
+        return (Problem { code: "bad_request", message: "a request is one JSON object per line" }.reply(), false)
+    }
+    let op = text_at(req, "op")
+    if op == "quit" {
+        return try { b.app.stop()?; (done_reply(), true) } catch { p => (p.reply(), true) }
+    }
+    let reply = b.app.request(req) catch { p => return (p.reply(), true) }
+    if b.record.is_some() && bool_at(reply, "ok") && has(RECORDED_OPS, op) {
+        b.steps.push(with_seq(req, .None))
+        let path = b.record.clone() ?? ""
+        try { std.sys.Fs.write_atomic(path, std.bytes.of_str(scenario_text(b.steps)))? } catch {
+            std.sys.IoError { kind, .. } => {
+                let why = "the step passed, but $path could not be written: ${kind.message()}"
+                return (Problem { code: "record_failed", message: why }.reply(), false)
+            }
+        }
+    }
+    (reply, false)
+}
+
+/// Writes all of `text`, giving up on a client that stops reading.
+priv fn send_line(mut b: Broker, client: std.os.Fd, text: str) -> Woke
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(text)
+    bytes.push_byte('\n')
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        try { sent += std.sys.Net.send_from(client, bytes, sent)? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                let limit = b.timeout_ns
+                let woke = wait_for(mut b, client, .Writable, .Some(limit))?
+                if !(woke is .Ready) { return woke }
+            }
+            e => fail e
+        }
+    }
+    .Ready
+}
+
+/// Serves one client until it hangs up, goes quiet for too long, or ends the session.
+priv fn serve_client(mut b: Broker, client: std.os.Fd) -> Woke
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    let lines = Lines {}
+    let open = true
+    while open {
+        while lines.next() is .Some(line) {
+            let (reply, done) = answer(mut b, line)
+            if done {
+                b.last = .Some(reply.encode())
+                return .Ready
+            }
+            let woke = send_line(mut b, client, reply.encode())?
+            if !(woke is .Ready) { return woke }
+        }
+        let limit = b.timeout_ns
+        let woke = wait_for(mut b, client, .Readable, .Some(limit))?
+        if !(woke is .Ready) { return woke }
+        open = std.sys.Net.recv(client, mut lines.buf)? > 0
+    }
+    .Late
+}
+
+/// Takes clients one at a time until one ends the session. Returns that client, or `.None` after a
+/// signal.
+priv fn serve(mut b: Broker, listener: std.os.Fd) -> Option<std.os.Fd>
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    while true {
+        if wait_for(mut b, listener, .Readable, .None)? is .Signalled { return .None }
+        let client = std.sys.Net.accept_nonblocking(listener) catch { std.sys.IoError { .. } => continue }
+        // A client that goes away takes nothing with it; the app is still fine.
+        let woke = serve_client(mut b, client) catch { std.sys.IoError { .. } => .Late }
+        if b.last.is_some() { return .Some(move client) }
+        std.sys.Net.close_quiet(move client)
+        if woke is .Signalled { return .None }
+    }
+    .None
+}
+
+/// The last reply of a session, sent once everything else is cleaned up. A client that has read it can
+/// launch the same session again straight away.
+linear struct Farewell { client: std.os.Fd, reply: str }
+
+struct Launch {
+    session: str
+    program: str
+    args: Vec<str>
+    timeout: f64
+    record: Option<str>
+}
+
+/// Stderr is the session's log, for what goes wrong when nobody reads stdout any more.
+priv fn log(e: std.sys.IoError) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$e") }
+
+priv fn close_broker(move b: Broker) needs { std.sys.Poll, std.sys.Process, std.sys.Stdio } {
+    let Broker { app, poller, .. } = move b
+    App.kill(move app)
+    std.sys.Poll.close(mut poller) catch { e => log(e) }
+}
+
+priv fn close_socket(move listener: std.os.Fd, path: str) needs { std.sys.Fs, std.sys.Net, std.sys.Stdio } {
+    std.sys.Fs.remove(path) catch { e => log(e) }
+    std.sys.Net.close_quiet(move listener)
+}
+
+priv fn report(reply: std.json.Value) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out_no_sigpipe("${reply.encode()}\n")?
+}
+
+priv fn hold_session(o: Launch) -> Option<Farewell>
+    needs {
+        std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals,
+        std.sys.Stdio, std.sys.Unix
+    } fails { Problem, std.sys.IoError } {
+    let path = session_path(o.session, ".sock")?
+    let lock = std.sys.Fs.open(session_path(o.session, ".lock")?, .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => fail launch_failed("session '${o.session}' is already running")
+        e => fail e
+    }
+    // Holding the lock means any socket left here is from a broker that died.
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    if o.record is .Some(file) { std.sys.Fs.write_atomic(file, std.bytes.of_str(scenario_text([])))? }
+
+    let signals = std.sys.Signals.open([.Term, .Int, .Hup])?
+    defer { std.sys.Signals.close(move signals) catch { e => log(e) } }
+    let poller = std.sys.Poll.open()?
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) {
+        std.sys.Poll.register_fd(mut poller, fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    }
+    let app = App.open(o.program, o.args, o.timeout)?
+    let b = Broker {
+        app: move app, poller: move poller, signals
+        timeout_ns: to_ns(o.timeout), record: o.record.clone()
+    }
+    defer close_broker(move b)
+    let listener = std.sys.Unix.listen_with_mode(path, BACKLOG, PRIVATE_FILE)?
+    defer close_socket(move listener, path)
+    report(done_reply())?
+    let last = serve(mut b, listener)?
+    let .Some(client) = move last else { return .None }
+    .Some(Farewell { client: move client, reply: b.last.clone() ?? "" })
+}
+
+/// `stagehand broker`: starts the app, says on stdout how that went, then serves the session.
+fn broker(o: Launch) -> u8
+    needs {
+        std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals,
+        std.sys.Stdio, std.sys.Unix
+    } {
+    let last = try { hold_session(o)? } catch {
+        std.sys.IoError { kind, path } => return broke(launch_failed("$path: ${kind.message()}"))
+        p => return broke(p)
+    }
+    if move last is .Some(f) {
+        let Farewell { client, reply } = move f
+        std.sys.Net.send(client, "$reply\n") catch { e => log(e) }
+        std.sys.Net.close_quiet(move client)
+    }
+    0
+}
+
+priv fn broke(p: Problem) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("${p.code}: ${p.message}")
+    report(p.reply()) catch { e => log(e) }
+    EXIT_APP
+}
+
+// --- the commands ----------------------------------------------------------------------------
+
+/// Leaves `child` running on its own.
+priv fn let_go(move child: std.sys.IoChild) needs { std.sys.Process } {
+    if move (std.sys.IoChild.detach(move child)) is .Err(e) {
+        let std.sys.IoDetachError { child: stuck, .. } = move e
+        std.sys.IoChild.abort(move stuck)
+    }
+}
+
+/// Starts a broker and waits for it to say the app is ready.
+fn launch(o: Launch) -> std.json.Value
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["broker", "--session=${o.session}", "--timeout=${o.timeout}"]
+    if o.record is .Some(file) {
+        if std.sys.Fs.exists(file)? {
+            fail Problem { code: "bad_request", message: "$file already exists; not recording over it" }
+        }
+        args.push("--record=$file")
+    }
+    for a in o.args { args.push("--arg=$a") }
+    args.push("--")
+    args.push(o.program.clone())
+    let log = session_path(o.session, ".log")?
+    let cmd = std.sys.Command { args, ..std.sys.command(std.sys.Process.self_path()?) }
+    // The broker outlives us, so it must not hold our stdout or stderr: whoever reads them would never
+    // see the end.
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .File { path: log.clone() }
+        own_group: false, reset_sigpipe: true, detached: true
+    })?
+    defer let_go(move child)
+    let lines = Lines {}
+    while true {
+        if lines.next() is .Some(line) {
+            return std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => break }
+        }
+        let got = std.sys.IoChild.read_stdout_some(mut child, mut lines.buf) catch { std.sys.IoError { .. } => 0 }
+        if got == 0 { break }
+    }
+    fail launch_failed("the session broker died before the app was ready; see $log")
+}
+
+/// Sends one request to a session and returns its reply.
+fn ask(session: str, req: std.json.Value) -> std.json.Value
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Problem } {
+    let path = session_path(session, ".sock")?
+    let sock = std.sys.Unix.connect(path) catch {
+        std.sys.IoError { .. } => fail Problem {
+            code: "no_session", message: "no session '$session'; start one with: stagehand launch APP"
+        }
+    }
+    defer std.sys.Net.close_quiet(move sock)
+    let ended = Problem { code: "no_session", message: "session '$session' ended without answering" }
+    let lines = Lines {}
+    try {
+        let peer = std.sys.Unix.peer(sock)?
+        if std.os.current_euid() is .Some(me) && peer.uid() != me {
+            fail Problem { code: "no_session", message: "session '$session' belongs to another user" }
+        }
+        std.sys.Net.send(sock, "${req.encode()}\n")?
+        while std.sys.Net.recv(sock, mut lines.buf)? > 0 {
+            if lines.next() is .Some(line) { return std.json.decode_value_bytes(line, std.json.MAX_VALUE_DEPTH)? }
+        }
+    } catch {
+        std.sys.IoError { .. } | std.json.Bad { .. } => fail ended
+        p => fail p
+    }
+    fail ended
+}

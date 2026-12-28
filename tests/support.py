@@ -3,12 +3,11 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CLI = os.path.join(ROOT, "cli", "stagehand.py")
+CLI = os.path.join(ROOT, "build", "stagehand")
 BLOOD = os.environ.get("BLOOD", "blood")
 
 
@@ -39,7 +38,7 @@ class CliTest(unittest.TestCase):
         self.env["STAGEHAND_DIR"] = os.path.join(self.dir, "run")
 
     def cli(self, *args):
-        return subprocess.run([sys.executable, CLI, *map(str, args)], env=self.env, cwd=self.dir,
+        return subprocess.run([CLI, *map(str, args)], env=self.env, cwd=self.dir,
                               capture_output=True, text=True, timeout=60)
 
     def ok(self, *args):

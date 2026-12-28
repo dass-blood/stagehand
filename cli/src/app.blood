@@ -1,0 +1,243 @@
+/// The app under test: a child process that prints one JSON line for each one it reads.
+namespace stagehand.cli
+
+const PROTOCOL: u64 = 1
+const SECOND_NS: u64 = 1_000_000_000
+/// How long a wait goes before it checks the pipe it is not waiting on.
+const TICK_NS: u64 = 100_000_000
+/// How many lines of the app's own output an error quotes.
+const TAIL: u64 = 20
+
+linear struct App {
+    priv child: std.sys.IoChild
+    priv timeout: f64
+    priv seq: u64 = 0
+    priv out: Lines = Lines {}
+    priv err: Lines = Lines {}
+    priv out_open: bool = true
+    /// Bytes read from both pipes so far.
+    priv read: u64 = 0
+    /// The last lines the app wrote that were not protocol, from stdout and stderr alike.
+    priv tail: std.VecDeque<str> = std.VecDeque.new()
+}
+
+/// The program `name` stands for: a file here, or else the first match on `PATH`.
+priv fn find_program(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let here = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(name)) catch { std.sys.IoError { .. } => return std.sys.which(name, .BinaryOnly) }
+    if !(here.kind is .File) { return std.sys.which(name, .BinaryOnly) }
+    // Without a slash, spawning would look on PATH instead.
+    .Some(if name.contains("/") { name.clone() } else { "./$name" })
+}
+
+priv fn child_env() -> Vec<str> needs { std.sys.Env } {
+    let out = ["STAGEHAND=1"]
+    for (key, value) in std.sys.Env.vars() {
+        if key != "STAGEHAND" { out.push("$key=$value") }
+    }
+    out
+}
+
+fn to_ns(seconds: f64) -> u64 { (seconds * 1.0e9).to_u64() }
+
+/// Starts `program` and waits for its greeting.
+fn App.open(program: str, args: Vec<str>, timeout: f64) -> App
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem } {
+    let .Some(path) = find_program(program) else {
+        fail Problem { code: "launch_failed", message: "no such program: $program" }
+    }
+    let cmd = std.sys.Command { args: args.clone(), env: .Some(child_env()), ..std.sys.command(path) }
+    let options = std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true
+    }
+    let child = std.sys.spawn_io(cmd, options) catch {
+        std.sys.IoError { kind, .. } => fail Problem { code: "launch_failed", message: "cannot start $path: ${kind.message()}" }
+    }
+    let app = App { child: move child, timeout }
+    errdefer App.kill(move app)
+    let hello = try {
+        app.next("say it was ready") { m => text_at(m, "event") == "ready" }?
+    } catch {
+        Problem { message, .. } => fail Problem {
+            code: "launch_failed"
+            message: "$message\nDoes main call stagehand.serve when stagehand.requested() is true?"
+        }
+    }
+    let speaks = u64_at(hello, "protocol") ?? 0
+    if speaks != PROTOCOL {
+        fail Problem { code: "launch_failed", message: "the app speaks protocol $speaks, this client speaks $PROTOCOL" }
+    }
+    app
+}
+
+/// Ends the app if it is still running. Every `App` is given up here, whatever happened to it.
+fn App.kill(move a: App) needs { std.sys.Process } {
+    let App { child, .. } = move a
+    std.sys.IoChild.abort(move child)
+}
+
+priv fn note(mut tail: std.VecDeque<str>, line: Vec<u8>) {
+    if tail.len() == TAIL { let _ = tail.pop_front() }
+    tail.push_back(std.text.from_utf8_lossy(line))
+}
+
+/// Reads what is waiting on stdout, for at most `wait_ns`.
+priv fn read_out(mut a: App, wait_ns: u64) {
+    if !a.out_open { return }
+    let got = std.sys.IoChild.read_stdout_within(mut a.child, mut a.out.buf, wait_ns) catch {
+        std.sys.IoError { kind, .. } => {
+            if !(kind is .TimedOut) { a.out_open = false }
+            return
+        }
+    }
+    a.read += got
+    if got == 0 { a.out_open = false }
+}
+
+/// Moves what is waiting on stderr into the tail. Returns false once stderr has ended.
+priv fn read_err(mut a: App, wait_ns: u64) -> bool {
+    let open = try {
+        let got = std.sys.IoChild.read_stderr_within(mut a.child, mut a.err.buf, wait_ns)?
+        a.read += got
+        got > 0
+    } catch {
+        std.sys.IoError { kind, .. } => kind is .TimedOut
+    }
+    while a.err.next() is .Some(line) { note(mut a.tail, line) }
+    if !open && a.err.rest() is .Some(line) { note(mut a.tail, line) }
+    open
+}
+
+/// Empties the app's pipes between requests, so a chatty app never blocks on a full one. Returns
+/// whether there was anything to read.
+fn App.drain(mut a: App) -> bool {
+    let before = a.read
+    read_out(mut a, 0)
+    while a.out.next() is .Some(line) { note(mut a.tail, line) }
+    let _ = read_err(mut a, 0)
+    a.read != before
+}
+
+/// The next protocol message `wanted` accepts. Other stdout lines are the app's own.
+priv fn App.next(mut a: App, doing: str, wanted: std.json.Value -> bool) -> std.json.Value
+    needs { std.sys.Clock } fails { Problem } {
+    let deadline = std.sys.Clock.now() + to_ns(a.timeout)
+    while true {
+        while a.out.next() is .Some(line) {
+            if message_of(line) is .Some(m) && wanted(m) { return m }
+            note(mut a.tail, line)
+        }
+        if !a.out_open {
+            if a.out.rest() is .Some(line) {
+                if message_of(line) is .Some(m) && wanted(m) { return m }
+                note(mut a.tail, line)
+            }
+            fail a.exited()
+        }
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail late(a, doing) }
+        read_out(mut a, std.num.min(deadline - now, TICK_NS))
+        let _ = read_err(mut a, 0)
+    }
+    fail late(a, doing)
+}
+
+priv fn late(a: App, doing: str) -> Problem {
+    Problem { code: "timeout", message: "the app did not $doing within ${show_seconds(a.timeout)}s; killed it" }
+}
+
+priv fn message_of(line: Vec<u8>) -> Option<std.json.Value> {
+    let v = std.json.decode_value_bytes(line, std.json.MAX_VALUE_DEPTH) catch { std.json.Bad { .. } => return .None }
+    if v.is_object() { .Some(v) } else { .None }
+}
+
+/// `10` rather than `10.0`.
+fn show_seconds(n: f64) -> str {
+    let text = "$n"
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
+/// Says how the app ended, with the last things it printed.
+priv fn App.exited(mut a: App) -> Problem needs { std.sys.Clock } {
+    let exit = std.sys.IoChild.wait_within(mut a.child, SECOND_NS) catch { std.sys.IoError { .. } => .None }
+    let .Some(status) = exit else {
+        return Problem { code: "app_exited", message: "the app closed its stdout; killed it" }
+    }
+    // Something the app started may still hold stderr open, so this gives up after a second.
+    let deadline = std.sys.Clock.now() + SECOND_NS
+    while read_err(mut a, TICK_NS) && std.sys.Clock.now() < deadline {}
+    let message = "the app ${show_exit(status)}"
+    while a.tail.pop_front() is .Some(line) { message.push("\n  | $line") }
+    Problem { code: "app_exited", message }
+}
+
+fn show_exit(status: std.sys.Exit) -> str {
+    match status {
+        .Code { code } => "exited with status $code"
+        .Signal { number } => "was killed by ${signal_name(number)}"
+        .Unknown => "ended for an unknown reason"
+    }
+}
+
+priv fn signal_name(number: u8) -> str {
+    let linux = std.os.target() is .Linux
+    match number {
+        1 => "SIGHUP"
+        2 => "SIGINT"
+        3 => "SIGQUIT"
+        4 => "SIGILL"
+        5 => "SIGTRAP"
+        6 => "SIGABRT"
+        7 if linux => "SIGBUS"
+        8 => "SIGFPE"
+        9 => "SIGKILL"
+        10 if !linux => "SIGBUS"
+        11 => "SIGSEGV"
+        13 => "SIGPIPE"
+        14 => "SIGALRM"
+        15 => "SIGTERM"
+        24 => "SIGXCPU"
+        25 => "SIGXFSZ"
+        31 if linux => "SIGSYS"
+        _ => "signal $number"
+    }
+}
+
+/// Sends one request and returns the reply without its `seq`. After a `Problem` the app is gone or
+/// stuck, and all that is left to do is kill it.
+fn App.request(mut a: App, req: std.json.Value) -> std.json.Value needs { std.sys.Clock } fails { Problem } {
+    a.seq += 1
+    let seq = a.seq
+    let doing = "answer ${text_at(req, "op")}"
+    let line = std.bytes.of_str(with_seq(req, .Some(seq)).encode())
+    line.push('\n')
+    let deadline = std.sys.Clock.now() + to_ns(a.timeout)
+    let sent: u64 = 0
+    while sent < line.len() {
+        try {
+            sent += std.sys.IoChild.write_some(mut a.child, line.view_of()[sent..])?
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                if !(kind is .WouldBlock) { fail a.exited() }
+                if std.sys.Clock.now() >= deadline { fail late(a, doing) }
+                // The app may be stuck printing to a full pipe itself.
+                read_out(mut a, TICK_NS / 10)
+                let _ = read_err(mut a, 0)
+            }
+        }
+    }
+    let reply = a.next(doing) { m => (u64_at(m, "seq") ?? 0) == seq && m.get_view("ok").is_some() }?
+    with_seq(reply, .None)
+}
+
+/// Asks the app to leave. A non-zero status is a failure even if every step passed.
+fn App.stop(mut a: App) needs { std.sys.Clock } fails { Problem } {
+    let quit = std.json.object()
+    quit.push("op", str_value("quit"))
+    let _ = a.request(quit.finish())?
+    let exit = std.sys.IoChild.wait_within(mut a.child, to_ns(a.timeout)) catch { std.sys.IoError { .. } => .None }
+    match exit {
+        .Some(.Code { code: 0 }) => {}
+        .Some(_) => fail a.exited()
+        .None => fail Problem { code: "timeout", message: "the app did not exit after quit; killed it" }
+    }
+}

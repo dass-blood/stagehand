@@ -1,0 +1,94 @@
+/// Requests, nodes and errors as a person reads them.
+namespace stagehand.cli
+
+const EXIT_FAILED: u8 = 1
+const EXIT_USAGE: u8 = 2
+const EXIT_APP: u8 = 3
+
+fn exit_code(reply: std.json.Value) -> u8 {
+    let .Some(error) = reply.get_view("error") else { return 0 }
+    match text_at(error, "code") {
+        "bad_request" => EXIT_USAGE
+        "app_exited" | "timeout" | "no_session" | "launch_failed" => EXIT_APP
+        _ => EXIT_FAILED
+    }
+}
+
+fn indent(text: str, by: str) -> str {
+    let lines = text.split("\n")
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(by)
+        out.push(lines[i])
+    }
+    out
+}
+
+/// `click role="button" name="Add one"`
+fn show_request(req: std.json.Value) -> str {
+    let out = text_at(req, "op")
+    if req is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "op" || keys[i] == "seq" { continue }
+            out.push(" ${keys[i]}=${values[i].encode()}")
+        }
+    }
+    out
+}
+
+const STATES: [str; 5] = ["selected", "expanded", "disabled", "read_only", "focused"]
+
+/// `button "Remove" (near "Buy milk") #9b808f6b33a1c654`
+fn show_node(node: std.json.Value, ids: bool) -> str {
+    let out = text_at(node, "role")
+    let name = text_at(node, "name")
+    if name.len() > 0 { out.push(" ${std.json.encode(name)}") }
+    if node.get_view("value") is .Some(value) { out.push(" value=${value.encode()}") }
+    if node.get_view("checked") is .Some(checked) {
+        out.push(if checked.as_bool() ?? false { " checked" } else { " unchecked" })
+    }
+    for state in STATES {
+        if bool_at(node, state) { out.push(" $state") }
+    }
+    if u64_at(node, "pos") is .Some(pos) { out.push(" $pos of ${u64_at(node, "of") ?? 0}") }
+    if node.get_view("near") is .Some(near) { out.push(" (near ${near.encode()})") }
+    if ids { out.push(" #${text_at(node, "id")}") }
+    out
+}
+
+/// One line per node, children indented under their parent.
+fn show_tree(nodes: std.json.Value, ids: bool, depth: u64, mut out: str) {
+    if nodes is .List { items } {
+        for i in 0..items.len() {
+            let node = items[i]
+            out.push(std.text.repeat("  ", depth))
+            out.push(show_node(node, ids))
+            out.push("\n")
+            if node.get_view("children") is .Some(below) { show_tree(below, ids, depth + 1, mut out) }
+        }
+    }
+}
+
+fn show_error(error: std.json.Value) -> str {
+    let code = text_at(error, "code")
+    let out = "$code: ${text_at(error, "message")}"
+    let .Some(candidates) = error.get_view("candidates") else { return out }
+    if candidates is .List { items } && items.len() > 0 {
+        out.push(match code {
+            "ambiguous" => "\ncandidates:"
+            "no_match" => "\nnearest:"
+            "expect_failed" => "\non screen:"
+            _ => "\nnode:"
+        })
+        for i in 0..items.len() {
+            out.push(if code == "ambiguous" { "\n  [$i] " } else { "\n  " })
+            out.push(show_node(items[i], true))
+        }
+    }
+    out
+}
+
+fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$text\n")?
+}

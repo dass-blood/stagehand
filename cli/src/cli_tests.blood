@@ -1,0 +1,106 @@
+namespace stagehand.cli
+
+priv fn parsed(args: Vec<str>) -> Command fails { cli.Usage } { cli.parse<Command>(args)? }
+
+/// The request a command line turns into, or the start of its usage error.
+priv fn request_line(args: Vec<str>) -> str {
+    let c = parsed(args) catch { u => return u.message.lines()[0].clone() }
+    if request_of(c) is .Some(r) { r.1.encode() } else { "none" }
+}
+
+test "every selector part reaches the request" {
+    let line = request_line(["click", "--role", "button", "--name", "Add", "--name-contains", "d", "--path", "a/b", "--id", "0f", "--index", "2"])
+    assert line == r#"{"op":"click","role":"button","name":"Add","name_contains":"d","path":"a/b","id":"0f","index":2}"#
+}
+
+test "flags left out stay out of the request" {
+    assert request_line(["click"]) == r#"{"op":"click"}"#
+    assert request_line(["type", "Milk"]) == r#"{"op":"type","text":"Milk"}"#
+    assert request_line(["expect", "--no-quit"]) == r#"{"op":"expect","quit":false}"#
+    assert request_line(["expect", "--checked", "--no-focused"]) == r#"{"op":"expect","checked":true,"focused":false}"#
+}
+
+test "commands with a value of their own" {
+    assert request_line(["type", "Milk", "--clear"]) == r#"{"op":"type","text":"Milk","clear":true}"#
+    assert request_line(["key", "cmd+a", "--id", "0f"]) == r#"{"op":"key","chord":"cmd+a","id":"0f"}"#
+    assert request_line(["scroll", "-5.5", "--name", "List"]) == r#"{"op":"scroll","dy":-5.5,"name":"List"}"#
+    assert request_line(["advance", "1000"]) == r#"{"op":"advance","ms":1000}"#
+    assert request_line(["stop"]) == r#"{"op":"quit"}"#
+}
+
+test "bad values are usage errors" {
+    assert request_line(["click", "--index", "-1"]).starts_with("error: invalid value '-1' for '--index")
+    assert request_line(["advance", "soon"]).starts_with("error: invalid value 'soon'")
+    assert request_line(["run", "a", "b", "--timeout", "0"]).contains("a positive number of seconds")
+    assert request_line(["run", "a", "b", "--timeout", "nan"]).contains("a positive number of seconds")
+    assert request_line(["clik"]).starts_with("error: unrecognized subcommand 'clik'")
+}
+
+test "session and app arguments" {
+    let c = parsed(["launch", "./app", "-s", "a", "--arg=--flag", "--arg", "x y", "--timeout", "0.5"])?
+    assert c is .Launch(_)
+    if c is .Launch(a) {
+        assert a.to.session == "a"
+        assert a.program.app == "./app"
+        assert a.program.arg == ["--flag", "x y"]
+        assert a.program.timeout.n == 0.5
+        assert a.record.is_none()
+    }
+}
+
+/// How `text` fails as a scenario, or "" if it does not.
+priv fn refusal(text: str) -> str {
+    let _ = parse_scenario("s.json", std.bytes.of_str(text)) catch { p => return p.message }
+    ""
+}
+
+test "scenario checks" {
+    assert refusal(r#"{"stagehand": 1, "steps": [{"op": "tree"}]}"#) == ""
+    assert refusal("").starts_with("s.json is not JSON: ")
+    assert refusal("[]") == r#"s.json: expected an object with "stagehand": 1"#
+    assert refusal(r#"{"stagehand": 2, "steps": [{"op": "tree"}]}"#) == r#"s.json: expected an object with "stagehand": 1"#
+    assert refusal(r#"{"stagehand": 1, "steps": []}"#) == "s.json: steps must be a non-empty list"
+    assert refusal(r#"{"stagehand": 1, "steps": [{"op": "tree"}], "extra": 1}"#) == "s.json: unknown key 'extra'"
+    assert refusal(r#"{"stagehand": 1, "steps": [{"op": "tree"}, {"op": "quit"}]}"#).starts_with("s.json: step 2 needs an op: click, ")
+    assert refusal(r#"{"stagehand": 1, "steps": [{"op": "tree", "seq": 1}]}"#) == "s.json: step 1 must not set seq"
+}
+
+test "a recorded scenario loads again unchanged" {
+    let steps: Vec<std.json.Value> = [std.json.Value.parse(r#"{"op":"scroll","dy":1.50,"name":"日本"}"#)?]
+    let again = parse_scenario("s.json", std.bytes.of_str(scenario_text(steps)))?
+    assert again.len() == 1
+    assert again[0] == steps[0]
+}
+
+test "an ambiguous match lists its candidates" {
+    let reply = std.json.Value.parse(r#"{"ok":false,"error":{"code":"ambiguous","message":"2 nodes match","candidates":[
+        {"id":"0a","role":"button","name":"Remove","near":"Buy milk"},
+        {"id":"0b","role":"switch","name":"","checked":false,"focused":true,"pos":1,"of":3}]}}"#)?
+    assert show_error(error_of(reply)) == "ambiguous: 2 nodes match\ncandidates:\n  [0] button \"Remove\" (near \"Buy milk\") #0a\n  [1] switch unchecked focused 1 of 3 #0b"
+    assert exit_code(reply) == EXIT_FAILED
+}
+
+test "exit status follows the error code" {
+    assert exit_code(done_reply()) == 0
+    assert exit_code(Problem { code: "bad_request", message: "" }.reply()) == EXIT_USAGE
+    for code in ["app_exited", "timeout", "no_session", "launch_failed"] {
+        assert exit_code(Problem { code: code.clone(), message: "" }.reply()) == EXIT_APP
+    }
+}
+
+test "lines are split wherever the reads fall" {
+    let l = Lines {}
+    let got: Vec<str> = []
+    for piece in ["on", "e\n\ntwo\nth", "ree", "\nend"] {
+        l.buf.push_str(piece)
+        while l.next() is .Some(line) { got.push(std.text.from_utf8_lossy(line)) }
+    }
+    assert got == ["one", "", "two", "three"]
+    assert l.rest() == .Some(std.bytes.of_str("end"))
+    assert l.rest().is_none()
+}
+
+test "session names cannot leave the directory" {
+    for name in ["default", "a.b-c_1", "été"] { assert is_session_name(name) }
+    for name in ["", ".hidden", "../x", "a/b", "a b"] { assert !is_session_name(name) }
+}

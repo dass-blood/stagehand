@@ -1,0 +1,105 @@
+/// Small helpers over `std.json.Value`. Requests and replies stay untyped here, so the client passes
+/// on fields it has never heard of.
+namespace stagehand.cli
+
+/// A failure in the same shape as a harness error.
+@derive(std.Show)
+struct Problem { code: str, message: str }
+
+fn Problem.reply(p: Problem) -> std.json.Value {
+    let error = std.json.object()
+    error.push("code", str_value(p.code))
+    error.push("message", str_value(p.message))
+    let out = std.json.object()
+    out.push("ok", .Bool { value: false })
+    out.push("error", error.finish())
+    out.finish()
+}
+
+fn str_value(text: str) -> std.json.Value { .Str { value: text.clone() } }
+
+fn done_reply() -> std.json.Value {
+    let out = std.json.object()
+    out.push("ok", .Bool { value: true })
+    out.finish()
+}
+
+/// The string under `key`, or "" if there is none.
+fn text_at(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(got) { got.as_str() ?? "" } else { "" }
+}
+
+fn bool_at(v: std.json.Value, key: str) -> bool {
+    if v.get_view(key) is .Some(got) { got.as_bool() ?? false } else { false }
+}
+
+fn u64_at(v: std.json.Value, key: str) -> Option<u64> {
+    if v.get_view(key) is .Some(got) { got.as_u64() } else { .None }
+}
+
+/// The members of `v` except `key`, added to the end of `out`.
+fn copy_members(mut out: std.json.ObjectBuilder, v: std.json.Value, except: str) {
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != except { out.push(keys[i], values[i].clone()) }
+        }
+    }
+}
+
+/// `v` with its `seq` replaced, or dropped when `seq` is `.None`.
+fn with_seq(v: std.json.Value, seq: Option<u64>) -> std.json.Value {
+    let out = std.json.object()
+    copy_members(mut out, v, "seq")
+    if seq is .Some(n) { out.push("seq", std.json.Value.from_u64(n)) }
+    out.finish()
+}
+
+/// Splits a byte stream into lines as it arrives.
+struct Lines {
+    priv buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// Where the next line starts.
+    priv from: u64 = 0
+    /// How far the search for its end has come.
+    priv seen: u64 = 0
+}
+
+/// The next whole line, without its newline.
+fn Lines.next(mut l: Lines) -> Option<Vec<u8>> {
+    let end = l.buf.len()
+    let at = std.bytes.find_byte(l.buf.view_of(), l.seen, end, '\n')
+    if at == end {
+        l.buf.consume(l.from)
+        l.from = 0
+        l.seen = l.buf.len()
+        return .None
+    }
+    let line = l.buf.view_of()[l.from..at].to_vec()
+    l.from = at + 1
+    l.seen = at + 1
+    .Some(line)
+}
+
+/// What follows the last newline, once the stream has ended and `next` has nothing more.
+fn Lines.rest(mut l: Lines) -> Option<Vec<u8>> {
+    if l.buf.len() == 0 { return .None }
+    let line = l.buf.view_of().to_vec()
+    l.buf.clear()
+    l.seen = 0
+    .Some(line)
+}
+
+/// The `error` object of a failed reply, or null.
+fn error_of(reply: std.json.Value) -> std.json.Value {
+    if reply.get_view("error") is .Some(error) { error.to_owned() } else { .Null }
+}
+
+fn has(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+fn list_of(items: Vec<std.json.Value>) -> std.json.Value {
+    let out = std.buf.new<std.json.Value>()
+    for item in items { out.push(item.clone()) }
+    .List { items: out }
+}

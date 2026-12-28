@@ -1,0 +1,330 @@
+/// The `stagehand` command: its arguments, and what each one prints.
+namespace stagehand.cli
+
+/// A positive number of seconds.
+@derive(Copy)
+struct Seconds { n: f64 }
+
+impl cli.Value for Seconds {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Seconds fails { cli.ValueError } {
+        let text = texts[0].clone()
+        let n = std.num.parse_f64(text) catch { std.Malformed { .. } => 0.0 }
+        // Nanoseconds have to fit in 64 bits.
+        if !(n > 0.0 && n < 1.0e9) { fail cli.ValueError { text, expected: "a positive number of seconds" } }
+        Seconds { n }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+@derive(cli.Command)
+struct AppArgs {
+    @cli.Command(positional: true, help: "A program built with the stagehand harness", complete: "files")
+    app: str
+    @cli.Command(value_name: "VALUE", help: "Pass VALUE to the app; repeat for more (use --arg=--flag for flags)")
+    arg: Vec<str>
+    @cli.Command(value_name: "SECONDS", default: "10", last_wins: true, help: "How long the app may take to start or answer")
+    timeout: Seconds
+}
+
+@derive(cli.Command)
+struct SessionArgs {
+    @cli.Command(short: "s", value_name: "NAME", default: "default", last_wins: true, help: "Which session")
+    session: str
+    @cli.Command(help: "Print the reply as JSON")
+    json: bool
+}
+
+/// All given parts must match.
+@derive(cli.Command)
+struct Selector {
+    @cli.Command(section: "Selector", last_wins: true, help: "button, text_field, switch, text, ...")
+    role: Option<str>
+    @cli.Command(section: "Selector", last_wins: true, help: "The whole accessible name")
+    name: Option<str>
+    @cli.Command(section: "Selector", last_wins: true, value_name: "TEXT", help: "Part of the name")
+    name_contains: Option<str>
+    @cli.Command(section: "Selector", last_wins: true, help: "View keys, such as root/buttons/add; #2 is an indexed row")
+    path: Option<str>
+    @cli.Command(section: "Selector", last_wins: true, help: "An id printed by tree --ids")
+    id: Option<str>
+    @cli.Command(section: "Selector", last_wins: true, value_name: "N", help: "Take the Nth match, from 0")
+    index: Option<u64>
+}
+
+@derive(cli.Command)
+struct Run {
+    program: AppArgs
+    @cli.Command(positional: true, value_name: "SCENARIO.json", help: "The steps to replay", complete: "files")
+    scenario: str
+    @cli.Command(help: "Print one JSON report")
+    json: bool
+}
+
+@derive(cli.Command)
+struct LaunchArgs {
+    program: AppArgs
+    to: SessionArgs
+    @cli.Command(value_name: "FILE", last_wins: true, help: "Save each command that succeeds as a scenario")
+    record: Option<str>
+}
+
+@derive(cli.Command)
+struct Tree {
+    to: SessionArgs
+    @cli.Command(help: "Show node ids")
+    ids: bool
+}
+
+@derive(cli.Command)
+struct Click { to: SessionArgs, on: Selector }
+
+@derive(cli.Command)
+struct Type {
+    to: SessionArgs
+    on: Selector
+    @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "What to type")
+    text: str
+    @cli.Command(help: "Replace what is there")
+    clear: bool
+}
+
+@derive(cli.Command)
+struct Key {
+    to: SessionArgs
+    on: Selector
+    @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "enter, shift+tab, cmd+a, ...")
+    chord: str
+}
+
+@derive(cli.Command)
+struct Scroll {
+    to: SessionArgs
+    on: Selector
+    @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "Points; positive reveals what is below")
+    dy: f64
+}
+
+@derive(cli.Command)
+struct Expect {
+    to: SessionArgs
+    on: Selector
+    @cli.Command(section: "Checks", last_wins: true, help: "A node whose name or value is TEXT")
+    text: Option<str>
+    @cli.Command(section: "Checks", last_wins: true, value_name: "TEXT", help: "A node whose name or value contains TEXT")
+    text_contains: Option<str>
+    @cli.Command(section: "Checks", last_wins: true, value_name: "N", help: "Exactly N nodes match")
+    count: Option<u64>
+    @cli.Command(section: "Checks", help: "Nothing matches")
+    absent: bool
+    @cli.Command(section: "Checks", last_wins: true, help: "The one match has this value")
+    value: Option<str>
+    @cli.Command(section: "Checks", negatable: true, help: "The one match is checked")
+    checked: Option<bool>
+    @cli.Command(section: "Checks", negatable: true, help: "The one match is selected")
+    selected: Option<bool>
+    @cli.Command(section: "Checks", negatable: true, help: "The one match is disabled")
+    disabled: Option<bool>
+    @cli.Command(section: "Checks", negatable: true, help: "The one match is focused")
+    focused: Option<bool>
+    @cli.Command(section: "Checks", negatable: true, help: "The app has asked to quit")
+    quit: Option<bool>
+}
+
+@derive(cli.Command)
+struct Advance {
+    to: SessionArgs
+    @cli.Command(positional: true, help: "Milliseconds")
+    ms: u64
+}
+
+@derive(cli.Command)
+struct Stop { to: SessionArgs }
+
+@derive(cli.Command)
+@cli.Command(
+    name: "stagehand"
+    about: "Drive a Blood pkg/ui app without a display."
+    after_help: "Exit status: 0 ok, 1 a step failed, 2 bad usage, 3 the app or session is gone"
+)
+enum Command {
+    @cli.Command(help: "Start an app, replay a scenario, stop it")
+    Run(Run)
+    @cli.Command(help: "Start an app and keep it for later commands")
+    Launch(LaunchArgs)
+    @cli.Command(help: "Print the accessibility tree")
+    Tree(Tree)
+    @cli.Command(help: "Activate a control, or focus a text field")
+    Click(Click)
+    @cli.Command(help: "Type into a text field")
+    Type(Type)
+    @cli.Command(help: "Press a key, such as enter or cmd+a")
+    Key(Key)
+    @cli.Command(help: "Turn the wheel over a node")
+    Scroll(Scroll)
+    @cli.Command(help: "Check what is on screen")
+    Expect(Expect)
+    @cli.Command(help: "Move the app's clock forward")
+    Advance(Advance)
+    @cli.Command(help: "End the session")
+    Stop(Stop)
+    /// What `launch` runs in the background.
+    @cli.Command(hidden: true)
+    Broker(LaunchArgs)
+}
+
+// --- requests --------------------------------------------------------------------------------
+
+priv fn put_str(mut o: std.json.ObjectBuilder, key: str, v: Option<str>) {
+    if v is .Some(text) { o.push(key, str_value(text)) }
+}
+
+priv fn put_u64(mut o: std.json.ObjectBuilder, key: str, v: Option<u64>) {
+    if v is .Some(n) { o.push(key, std.json.Value.from_u64(n)) }
+}
+
+priv fn put_bool(mut o: std.json.ObjectBuilder, key: str, v: Option<bool>) {
+    if v is .Some(value) { o.push(key, .Bool { value }) }
+}
+
+priv fn put_selector(mut o: std.json.ObjectBuilder, s: Selector) {
+    put_str(mut o, "role", s.role)
+    put_str(mut o, "name", s.name)
+    put_str(mut o, "name_contains", s.name_contains)
+    put_str(mut o, "path", s.path)
+    put_str(mut o, "id", s.id)
+    put_u64(mut o, "index", s.index)
+}
+
+/// The session a command is for and the request it sends. `.None` for commands that send none.
+fn request_of(c: Command) -> Option<(SessionArgs, std.json.Value)> {
+    let o = std.json.object()
+    let to = match c {
+        .Run(_) | .Launch(_) | .Broker(_) => return .None
+        .Tree(a) => {
+            put_str(mut o, "op", .Some("tree"))
+            a.to.clone()
+        }
+        .Click(a) => {
+            put_str(mut o, "op", .Some("click"))
+            put_selector(mut o, a.on)
+            a.to.clone()
+        }
+        .Type(a) => {
+            put_str(mut o, "op", .Some("type"))
+            put_str(mut o, "text", .Some(a.text.clone()))
+            if a.clear { put_bool(mut o, "clear", .Some(true)) }
+            put_selector(mut o, a.on)
+            a.to.clone()
+        }
+        .Key(a) => {
+            put_str(mut o, "op", .Some("key"))
+            put_str(mut o, "chord", .Some(a.chord.clone()))
+            put_selector(mut o, a.on)
+            a.to.clone()
+        }
+        .Scroll(a) => {
+            put_str(mut o, "op", .Some("scroll"))
+            o.push("dy", std.json.Value.from_f64(a.dy))
+            put_selector(mut o, a.on)
+            a.to.clone()
+        }
+        .Expect(a) => {
+            put_str(mut o, "op", .Some("expect"))
+            put_selector(mut o, a.on)
+            put_str(mut o, "text", a.text)
+            put_str(mut o, "text_contains", a.text_contains)
+            put_u64(mut o, "count", a.count)
+            if a.absent { put_bool(mut o, "absent", .Some(true)) }
+            put_str(mut o, "value", a.value)
+            put_bool(mut o, "checked", a.checked)
+            put_bool(mut o, "selected", a.selected)
+            put_bool(mut o, "disabled", a.disabled)
+            put_bool(mut o, "focused", a.focused)
+            put_bool(mut o, "quit", a.quit)
+            a.to.clone()
+        }
+        .Advance(a) => {
+            put_str(mut o, "op", .Some("advance"))
+            put_u64(mut o, "ms", .Some(a.ms))
+            a.to.clone()
+        }
+        .Stop(a) => {
+            put_str(mut o, "op", .Some("quit"))
+            a.to.clone()
+        }
+    }
+    .Some((to, o.finish()))
+}
+
+// --- running them ----------------------------------------------------------------------------
+
+priv fn launch_of(a: LaunchArgs) -> Launch {
+    Launch {
+        session: a.to.session.clone(), program: a.program.app.clone(), args: a.program.arg.clone()
+        timeout: a.program.timeout.n, record: a.record.clone()
+    }
+}
+
+/// Prints a reply the way `c` asked for and returns the exit status.
+priv fn finish(c: Command, json: bool, reply: std.json.Value) -> u8
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if json {
+        say(reply.encode())?
+    } else if !bool_at(reply, "ok") {
+        std.sys.Stdio.eprintln("stagehand: ${show_error(error_of(reply))}")
+    } else if c is .Tree(a) {
+        let out = ""
+        if reply.get_view("tree") is .Some(nodes) { show_tree(nodes, a.ids, 0, mut out) }
+        std.sys.Stdio.write_out(out)?
+    } else if bool_at(reply, "app_quit") && !(c is .Expect(_)) {
+        say("the app has quit")?
+    }
+    exit_code(reply)
+}
+
+priv fn dispatch(c: Command) -> u8
+    needs {
+        std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals,
+        std.sys.Stdio, std.sys.Unix
+    } fails { std.sys.IoError } {
+    let json = false
+    let reply = try {
+        match c {
+            .Run(a) => {
+                json = a.json
+                return run(a.program.app, a.program.arg, a.program.timeout.n, a.scenario, a.json)?
+            }
+            .Launch(a) => {
+                json = a.to.json
+                launch(launch_of(a))?
+            }
+            .Broker(a) => return broker(launch_of(a))
+            _ => {
+                let .Some((to, req)) = request_of(c) else { return EXIT_USAGE }
+                json = to.json
+                ask(to.session, req)?
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+        p => p.reply()
+    }
+    finish(c, json, reply)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        std.sys.Process.ignore_sigpipe()
+        cli.run_as<Command>("stagehand", "", { c =>
+            dispatch(c) catch {
+                // Whoever read our output has seen enough.
+                std.sys.IoError { kind: .BrokenPipe, .. } => EXIT_FAILED
+                e => {
+                    std.sys.Stdio.eprintln("stagehand: $e")
+                    EXIT_FAILED
+                }
+            }
+        })
+    }
+}
