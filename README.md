@@ -30,13 +30,16 @@ If the Wayland, X11 and font development packages are installed when you build, 
 
 ## Install
 
-The client is one Python file with no dependencies (Python 3.9+, Linux or macOS; I have only run it on Linux).
+The client is written in Blood too. Build it with Blood 0.0.25 (which needs Clang 16 or newer) and put it on your `PATH`:
 
 ```sh
-pipx install git+https://github.com/dass-blood/stagehand
+git clone https://github.com/dass-blood/stagehand
+cd stagehand
+blood build stagehand.cli.main -o stagehand
+install -Dm755 stagehand ~/.local/bin/stagehand
 ```
 
-Or copy `cli/stagehand.py` somewhere on your `PATH`.
+It lives in its own package under `cli/` and uses only Blood's `std`, with no C code. Apps that depend on the library do not pull it in. I have only run it on Linux. Sessions use Unix sockets, so it will not work on Windows.
 
 ## Wire up an app
 
@@ -97,7 +100,7 @@ Selector parts, all of which must hold: `--role`, `--name` (exact), `--name-cont
 | `--value V`, `--checked`, `--selected`, `--disabled`, `--focused` | exactly one node matches and is in that state (`--no-checked` and so on for the opposite) |
 | `--quit` | the app has asked to quit |
 
-Exit status is 0 for success, 1 for a failed step, 2 for bad usage, and 3 if the app crashed, hung or isn't running.
+Exit status is 0 for success, 1 for a failed step, 2 for bad usage, and 3 if the app crashed, hung or isn't running. An app gets 10 seconds to start and to answer each request; `--timeout SECONDS` on `run` and `launch` changes that.
 
 ## Scenarios
 
@@ -137,7 +140,7 @@ With Blood 0.0.25 on `PATH`:
 tests/run.sh
 ```
 
-It runs the library's own tests, compiles both examples and drives them through the client, and checks the client against apps that crash, hang or answer nonsense.
+It builds the client, runs the Blood tests of both packages, compiles both examples and drives them through the client, and checks the client against apps that crash, hang or answer nonsense. The last two are Python 3 scripts that run the built binary, so the tests need Python even though stagehand does not.
 
 ## License
 

@@ -8,7 +8,7 @@ One JSON object per line in each direction, UTF-8, over the app's stdin and stdo
 
 After that it prints one reply per request, in order. It exits with status 0 after `quit` or at the end of its input. Blank lines are ignored.
 
-A session started with `stagehand launch` accepts the same requests on a Unix socket, without the greeting: `$STAGEHAND_DIR/NAME.sock`, or `$XDG_RUNTIME_DIR/stagehand/NAME.sock`, or `/tmp/stagehand-UID/NAME.sock`. There, `quit` also ends the session.
+A session started with `stagehand launch` accepts the same requests on a Unix socket, without the greeting: `$STAGEHAND_DIR/NAME.sock`, or `$XDG_RUNTIME_DIR/stagehand/NAME.sock`, or `/tmp/stagehand-UID/NAME.sock` (`/var/run/stagehand/NAME.sock` for root). It takes one client at a time. There, `quit` also ends the session.
 
 ## Requests
 
@@ -91,4 +91,6 @@ A node has `id`, `role` and `name`. It has `value` if it is a text field or has 
 
 At most 12 candidates are listed. A failed request sends the app no message. A `type` refused because the field is read-only may still have moved focus.
 
-The client adds `launch_failed`, `app_exited`, `timeout` and `no_session` for problems with the process itself.
+The client adds `launch_failed`, `app_exited`, `timeout` and `no_session` for problems with the process itself, and `record_failed` when a step passed but the scenario file could not be written.
+
+The client does not read JSON nested more than 256 levels deep, which is a tree about 128 nodes deep. It treats such a reply as noise and times out.
