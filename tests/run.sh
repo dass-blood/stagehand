@@ -1,16 +1,25 @@
 #!/bin/sh
-# Runs every suite at once and prints each one's output when it ends. Needs blood 0.0.25 on PATH.
+# Runs every suite, side by side where that is safe, and prints each one's output. Needs blood 0.0.25 on PATH.
 cd "$(dirname "$0")/.." || exit 1
 logs=$(mktemp -d) || exit 1
 trap 'rm -rf "$logs"' EXIT
 
-blood test >"$logs/blood" 2>&1 & blood=$!
 python3 -m unittest discover -s tests -p 'test_client.py' >"$logs/client" 2>&1 & client=$!
+
+# One at a time: a second blood command in the same tree cancels the first.
+{
+    mkdir -p build && blood test && blood build counter.main -o build/counter &&
+        blood build checklist.main -o build/checklist
+} >"$logs/blood" 2>&1 & blood=$!
+wait $blood; built=$?
+
 python3 -m unittest discover -s tests -p 'test_apps.py' -k Counter >"$logs/counter" 2>&1 & counter=$!
 python3 -m unittest discover -s tests -p 'test_apps.py' -k Checklist >"$logs/checklist" 2>&1 & checklist=$!
 
-status=0
-for suite in "blood $blood" "client $client" "counter $counter" "checklist $checklist"; do
+status=$built
+echo "== blood"
+cat "$logs/blood"
+for suite in "client $client" "counter $counter" "checklist $checklist"; do
     name=${suite% *}
     wait "${suite#* }" || status=1
     echo "== $name"

@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import shutil
@@ -12,10 +13,15 @@ BLOOD = os.environ.get("BLOOD", "blood")
 
 
 def build(entry):
-    """Compiles an example. Blood caches, so this is cheap when nothing changed."""
+    """Compiles an example. Blood caches, so this is cheap when nothing changed.
+
+    Takes a lock because a second build in the same tree cancels the first.
+    """
     out = os.path.join(ROOT, "build", entry.split(".")[0])
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    done = subprocess.run([BLOOD, "build", entry, "-o", out], cwd=ROOT, capture_output=True, text=True)
+    with open(os.path.join(ROOT, "build", ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        done = subprocess.run([BLOOD, "build", entry, "-o", out], cwd=ROOT, capture_output=True, text=True)
     if done.returncode != 0:
         raise RuntimeError(f"blood build {entry} failed:\n{done.stdout}{done.stderr}")
     return out
