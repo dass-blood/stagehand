@@ -1,0 +1,22 @@
+{
+  "stagehand": 1,
+  "steps": [
+    { "op": "expect", "text": "1 of 3 done" },
+    { "op": "expect", "role": "button", "name": "Add", "disabled": true },
+    { "op": "type", "role": "text_field", "name": "New item", "text": "Renew passport" },
+    { "op": "click", "role": "button", "name": "Add" },
+    { "op": "expect", "role": "text_field", "name": "New item", "value": "" },
+    { "op": "expect", "text": "1 of 4 done" },
+    { "op": "click", "role": "switch", "name": "Renew passport" },
+    { "op": "expect", "role": "switch", "name": "Renew passport", "checked": true },
+    { "op": "click", "path": "root/items/item-3/remove" },
+    { "op": "expect", "name": "Call the bank", "absent": true },
+    { "op": "click", "role": "button", "name": "Clear done" },
+    { "op": "expect", "role": "switch", "count": 1 },
+    { "op": "expect", "text": "Saving" },
+    { "op": "advance", "ms": 1000 },
+    { "op": "expect", "text": "Saved" },
+    { "op": "click", "role": "button", "name": "Quit" },
+    { "op": "expect", "quit": true }
+  ]
+}

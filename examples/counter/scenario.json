@@ -1,0 +1,13 @@
+{
+  "stagehand": 1,
+  "steps": [
+    { "op": "expect", "text": "Clicked 0 times" },
+    { "op": "click", "role": "button", "name": "Add one" },
+    { "op": "click", "role": "button", "name": "Add one" },
+    { "op": "expect", "text": "Clicked 2 times" },
+    { "op": "key", "chord": "enter", "role": "button", "name": "Add one" },
+    { "op": "expect", "text": "Clicked 3 times" },
+    { "op": "click", "role": "button", "name": "Reset" },
+    { "op": "expect", "text": "Clicked 0 times" }
+  ]
+}
