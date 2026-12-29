@@ -1,0 +1,28 @@
+---
+title: Page not found
+description: Nothing in the stagehand documentation has this address.
+template: splash
+pagefind: false
+head:
+  - tag: link
+    attrs:
+      rel: canonical
+      href: https://dass-blood.github.io/stagehand/404.html
+  - tag: meta
+    attrs:
+      property: og:url
+      content: https://dass-blood.github.io/stagehand/404.html
+  - tag: meta
+    attrs:
+      name: robots
+      content: noindex
+---
+
+Nothing here has that address. You may be looking for one of these:
+
+<ul>
+  <li><a href={import.meta.env.BASE_URL}>The start page</a>, with the checklist replay</li>
+  <li><a href={import.meta.env.BASE_URL + 'quickstart/'}>Quick start</a></li>
+  <li><a href={import.meta.env.BASE_URL + 'reference/cli/'}>CLI reference</a></li>
+  <li><a href={import.meta.env.BASE_URL + 'guides/troubleshooting/'}>Troubleshooting</a>, by error code</li>
+</ul>

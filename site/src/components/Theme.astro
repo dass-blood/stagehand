@@ -1,0 +1,7 @@
+<script is:inline>
+  try {
+    if (localStorage.getItem('starlight-theme') === null) localStorage.setItem('starlight-theme', 'dark');
+    const chosen = localStorage.getItem('starlight-theme');
+    document.documentElement.dataset.theme = chosen || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  } catch {}
+</script>

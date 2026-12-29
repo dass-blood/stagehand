@@ -1,0 +1,174 @@
+---
+// The checklist window, drawn from the same tree as the list beside it. The tree is its text version,
+// so this drawing is hidden from assistive technology.
+import type { Node } from '../lib/replay';
+interface Props {
+  nodes: Node[];
+}
+const all = new Map<string, Node>();
+const visit = (nodes: Node[]) => nodes.forEach((node) => (all.set(node.path, node), visit(node.children)));
+visit(Astro.props.nodes);
+const at = (path: string) => all.get(path)!;
+const items = at('root/items').children;
+const attrs = (node: Node) => ({
+  'data-id': node.id,
+  'data-tag': node.candidate === undefined ? undefined : `[${node.candidate}]`,
+  'data-target': node.target ? '' : undefined,
+  'data-mark': node.mark,
+});
+const [title, summary, draft, add] = ['root/title', 'root/summary', 'root/new/draft', 'root/new/add'].map(at);
+const [clear, quit, status] = ['clear', 'quit', 'status'].map((key) => at(`root/footer/${key}`));
+---
+
+<div class="window" aria-hidden="true">
+  <strong {...attrs(title)}>{title.name}</strong>
+  <span {...attrs(summary)}>{summary.name}</span>
+  <div class="row">
+    <span class="field" {...attrs(draft)}>{draft.value || draft.name}</span>
+    <span class="button" class:list={{ off: add.disabled }} {...attrs(add)}>{add.name}</span>
+  </div>
+  <div class="items">
+    {
+      items.map((item) => {
+        const [done, remove] = item.children;
+        return (
+          <div class="row" data-mark={item.mark}>
+            <span class="toggle" {...attrs(done)}>
+              <i class:list={{ on: done.checked }} />
+              {done.name}
+            </span>
+            <span class="button" {...attrs(remove)}>
+              {remove.name}
+            </span>
+          </div>
+        );
+      })
+    }
+  </div>
+  <div class="row foot">
+    <span class="button" {...attrs(clear)}>{clear.name}</span>
+    <span class="button" {...attrs(quit)}>{quit.name}</span>
+    <span {...attrs(status)}>{status.name}</span>
+  </div>
+</div>
+<style>
+  .window {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+    min-height: 20.5rem;
+    padding: 1.25rem;
+    border: 1.5px solid var(--border-control);
+    border-radius: 6px;
+    color: var(--ink);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    user-select: none;
+  }
+  strong {
+    font-size: 1.0625rem;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+  }
+  .items {
+    display: grid;
+    gap: 0.4rem;
+    width: 100%;
+  }
+  .foot {
+    margin-top: auto;
+  }
+  [data-id] {
+    position: relative;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .button,
+  .field {
+    border: 1.5px solid var(--border-control);
+    padding: 0.28rem 0.65rem;
+  }
+  .field {
+    flex: 1;
+    color: var(--muted);
+  }
+  .off {
+    border-style: dotted;
+    color: var(--muted);
+  }
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex: 1;
+  }
+  i {
+    display: flex;
+    width: 1.9rem;
+    height: 1.1rem;
+    padding: 2px;
+    border: 1.5px solid var(--border-control);
+    border-radius: 99px;
+  }
+  i::before {
+    content: '';
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--border-control);
+  }
+  i.on {
+    justify-content: flex-end;
+    border-color: var(--primary);
+  }
+  i.on::before {
+    background: var(--primary);
+  }
+  .row[data-mark='removed'] {
+    text-decoration: line-through;
+    color: var(--muted);
+  }
+  .row[data-mark='removed'] .button {
+    border-style: dashed;
+  }
+  [data-target] {
+    background: var(--primary);
+    color: var(--canvas);
+    border-color: var(--primary);
+    box-shadow: 0 0 0 0.2rem var(--primary);
+  }
+  .button[data-target] {
+    box-shadow: none;
+  }
+  /* The pointer from the icon. */
+  [data-target]::after {
+    content: '';
+    position: absolute;
+    left: calc(100% - 0.6rem);
+    top: calc(100% - 0.6rem);
+    width: 1.5rem;
+    height: 1.5rem;
+    background: var(--ink);
+    clip-path: polygon(0 0, 92% 32%, 65% 47%, 100% 82%, 82% 100%, 47% 65%, 32% 92%);
+    filter: drop-shadow(0 0 0 var(--canvas));
+    z-index: 1;
+  }
+  [data-tag] {
+    border: 1.5px dashed var(--pink);
+  }
+  [data-tag]::after {
+    content: attr(data-tag);
+    position: absolute;
+    right: calc(100% + 0.4rem);
+    color: var(--pink);
+    font: 500 0.8125rem/1.4 var(--sl-font-mono);
+  }
+  .picked {
+    outline: 2px solid var(--pink);
+    outline-offset: 3px;
+  }
+</style>

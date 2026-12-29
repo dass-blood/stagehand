@@ -1,0 +1,161 @@
+---
+import Copy from './Copy.astro';
+const base = import.meta.env.BASE_URL;
+const ways = [
+  {
+    id: 'source',
+    label: 'Build from source',
+    code: `git clone https://github.com/dass-blood/stagehand
+cd stagehand
+blood pkg fetch
+blood build stagehand.cli.main -o stagehand
+mkdir -p ~/.local/bin
+cp stagehand ~/.local/bin/`,
+    note: 'Needs Blood 0.0.25, Clang 16 or newer and Git.',
+  },
+  {
+    id: 'archive',
+    label: 'Release archive',
+    code: `gh run download 52443047486 -R dass-blood/stagehand -n stagehand-main-linux-x86_64
+tar xzf stagehand-main-linux-x86_64.tar.gz
+mkdir -p ~/.local/bin
+cp stagehand-main-linux-x86_64/stagehand ~/.local/bin/`,
+    note: 'Linux x86-64, glibc 2.34 or newer. No version is tagged yet, so this gets the archive the release workflow built on 29 December 2026. Needs a signed-in GitHub CLI.',
+  },
+  {
+    id: 'library',
+    label: 'Blood dependency',
+    code: `Dep {
+    name: "stagehand"
+    source: .Git { url: "https://github.com/dass-blood/stagehand.git", branch: "main" }
+    caps: [.Env, .Stdio]
+},`,
+    note: 'Goes in deps in your package.blood, next to ui. Then run blood pkg lock. This is the library your app links. You need the client as well.',
+  },
+];
+---
+
+<div class="install">
+  <div role="tablist" aria-label="Ways to install">
+    {
+      ways.map((way, i) => (
+        <button
+          type="button"
+          role="tab"
+          id={`tab-${way.id}`}
+          aria-controls={`way-${way.id}`}
+          aria-selected={i === 0 ? 'true' : 'false'}
+          tabindex={i === 0 ? 0 : -1}
+        >
+          {way.label}
+        </button>
+      ))
+    }
+  </div>
+  {
+    ways.map((way, i) => (
+      <div role="tabpanel" id={`way-${way.id}`} aria-labelledby={`tab-${way.id}`} hidden={i > 0} data-copy-scope>
+        <div class="code">
+          <pre tabindex="0" aria-label={way.label} set:text={way.code} />
+          <Copy from="pre" />
+        </div>
+        <p>{way.note}</p>
+      </div>
+    ))
+  }
+  <a href={base + 'installation/'}>All six platforms and the Windows steps</a>
+</div>
+<script>
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>('.install [role=tab]')];
+  const choose = (chosen: HTMLButtonElement) => {
+    for (const tab of tabs) {
+      const on = tab === chosen;
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      document.getElementById(tab.getAttribute('aria-controls')!)!.hidden = !on;
+    }
+  };
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => choose(tab));
+    tab.addEventListener('keydown', (event) => {
+      const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      const next = tabs[(to + tabs.length) % tabs.length];
+      choose(next);
+      next.focus();
+    });
+  });
+</script>
+<style>
+  [role='tablist'] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.6rem;
+    border-bottom: 1px solid var(--line);
+  }
+  [role='tab'] {
+    margin-bottom: -1px;
+    padding: 0.55rem 0;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    color: var(--copy);
+    font: 500 1rem/1.4 var(--sl-font);
+    cursor: pointer;
+  }
+  [role='tab']:hover {
+    color: var(--primary);
+  }
+  [aria-selected='true'] {
+    border-color: var(--primary);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .code {
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+    margin-top: 1rem;
+    padding: 0.8rem 0.9rem 0.8rem 1.2rem;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  pre {
+    flex: 1;
+    margin: 0;
+    padding: 0.3rem 0;
+    overflow-x: auto;
+    color: var(--ink);
+    font: 450 0.875rem/1.7 var(--sl-font-mono);
+  }
+  p {
+    margin: 0.75rem 0;
+    color: var(--copy);
+    font-size: 0.9375rem;
+    line-height: 1.55;
+  }
+  a {
+    color: var(--primary);
+    font-weight: 500;
+    text-underline-offset: 0.2em;
+  }
+  @media (max-width: 40rem) {
+    [role='tablist'] {
+      gap: 0 0.8rem;
+    }
+    [role='tab'] {
+      font-size: 0.8125rem;
+    }
+    .code {
+      flex-direction: column-reverse;
+      gap: 0.4rem;
+      padding: 0.8rem;
+    }
+    pre {
+      width: 100%;
+      font-size: 0.8125rem;
+    }
+  }
+</style>

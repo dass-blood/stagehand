@@ -1,0 +1,481 @@
+---
+import Copy from './Copy.astro';
+import TreeNodes from './TreeNodes.astro';
+import Wireframe from './Wireframe.astro';
+import { steps, version } from '../lib/replay';
+
+// Opens on the refused click; the three commands before it are already in the transcript.
+const start = 3;
+const last = steps.length - 1;
+---
+
+<section class="studio" aria-labelledby="studio-title" data-start={start} data-pagefind-ignore>
+  <div class="intro">
+    <h2 id="studio-title">Step through a checklist run</h2>
+    <p>
+      Recorded from <a href="https://github.com/dass-blood/stagehand/tree/main/examples/checklist">examples/checklist</a>{' '}
+      with stagehand {version} on Linux. The commands, ids and exit statuses are the ones the client printed.
+    </p>
+  </div>
+
+  <div class="desk">
+    <div class="bar">
+      <div class="now" role="status">
+        {
+          steps.map((step, i) => (
+            <div data-cue={i} hidden={i !== start}>
+              <h3>
+                <span>
+                  {i + 1} of {steps.length}
+                </span>
+                {step.title}
+              </h3>
+              <p>{step.note}</p>
+            </div>
+          ))
+        }
+      </div>
+      <div class="move">
+        <button type="button" data-move="-1">Back</button>
+        <button type="button" data-move="1">Next</button>
+      </div>
+    </div>
+
+    <ol class="cues" aria-label="Steps">
+      {
+        steps.map((step, i) => (
+          <li>
+            <button type="button" data-go={i} aria-current={i === start ? 'step' : undefined}>
+              <span class="n">{i + 1}</span>
+              <span>{step.title}</span>
+              <span class:list={['code', { bad: step.status }]}>
+                <span class="sr-only">exit status</span> {step.status}
+              </span>
+            </button>
+          </li>
+        ))
+      }
+    </ol>
+
+    <div class="pane screen">
+      <h4>
+        Interface
+        {
+          steps.map((step, i) => (
+            <span class="clock" data-cue={i} hidden={i !== start}>
+              {step.tree ? `app clock ${step.clock} ms` : 'not running'}
+            </span>
+          ))
+        }
+      </h4>
+      {
+        steps.map((step, i) => (
+          <div data-cue={i} hidden={i !== start}>
+            {step.tree ? <Wireframe nodes={step.tree} /> : <p class="gone">No app process</p>}
+          </div>
+        ))
+      }
+      <h4 class="ways">Ways to select this node</h4>
+      <dl aria-live="polite">
+        <dt>By role and name</dt><dd data-by="name"></dd>
+        <dt>By path</dt><dd data-by="path"></dd>
+      </dl>
+    </div>
+
+    <div class="pane tree">
+      <h4>Accessibility tree</h4>
+      {
+        steps.map((step, i) => (
+          <div data-cue={i} hidden={i !== start}>
+            {step.tree ? (
+              <TreeNodes nodes={step.tree} />
+            ) : (
+              <p class="gone">The session has ended, so there is no tree to read.</p>
+            )}
+          </div>
+        ))
+      }
+    </div>
+
+    <div class="pane log" data-copy-scope>
+      <h4>Transcript <Copy from=".entry.current code" label="Copy command" /></h4>
+      <div class="entries" tabindex="0" role="region" aria-label="Commands so far">
+        {
+          steps.map((step, i) => (
+            <div class:list={['entry', { current: i === start }]} data-entry={i} hidden={i > start}>
+              <p>
+                <code>{step.command}</code>
+                <span class:list={['code', { bad: step.status }]}>exit {step.status}</span>
+              </p>
+              {(step.stdout || step.stderr) && <pre>{step.stdout || step.stderr}</pre>}
+            </div>
+          ))
+        }
+      </div>
+    </div>
+
+    <div class="pane file">
+      <h4>checklist.json</h4>
+      {
+        steps.map((step, i) => (
+          <div data-cue={i} hidden={i !== start}>
+            {step.recorded ? (
+              <>
+                <p>This step was added.</p>
+                <pre tabindex="0" aria-label="Recorded step">{JSON.stringify(step.recorded, null, 2)}</pre>
+              </>
+            ) : (
+              <p>
+                {i === 0 && 'Created with no steps in it.'}
+                {step.status !== 0 && 'Nothing added. A command that fails is not recorded.'}
+                {i === last - 1 && 'Complete, with seven steps. Stopping is not a step.'}
+                {i === last && 'Read, not changed.'}
+              </p>
+            )}
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<script>
+  const studio = document.querySelector<HTMLElement>('.studio')!;
+  const all = <T extends HTMLElement>(selector: string) => [...studio.querySelectorAll<T>(selector)];
+  const [back, next] = all<HTMLButtonElement>('[data-move]');
+  const goButtons = all<HTMLButtonElement>('[data-go]');
+  const entries = all('[data-entry]');
+  const log = studio.querySelector<HTMLElement>('.entries')!;
+  const byName = studio.querySelector<HTMLElement>('[data-by=name]')!;
+  const byPath = studio.querySelector<HTMLElement>('[data-by=path]')!;
+  let cue = Number(studio.dataset.start);
+
+  const liveNodes = () =>
+    all<HTMLButtonElement>('.tree .node').filter((node) => !node.closest('[hidden]') && node.dataset.removed !== 'true');
+
+  function pick(id: string | undefined) {
+    let picked: HTMLElement | undefined;
+    for (const node of all('.tree .node')) {
+      const on = node.dataset.id === id && !node.closest('[hidden]');
+      node.setAttribute('aria-pressed', String(on));
+      if (on) picked = node;
+    }
+    for (const part of all('.window [data-id]')) part.classList.toggle('picked', part.dataset.id === id);
+    if (!picked) {
+      byName.textContent = byPath.textContent = 'no node';
+      return;
+    }
+    const { role, name, path } = picked.dataset;
+    const gone = picked.dataset.removed === 'true';
+    const live = gone ? all('.tree .node').filter((node) => !node.closest('[hidden]')) : liveNodes();
+    const count = (matches: HTMLElement[]) => ` (${matches.length} ${matches.length === 1 ? 'match' : 'matches'}${gone ? ' before the click' : ''})`;
+    byName.textContent = name
+      ? `--role ${role} --name "${name}"` + count(live.filter((n) => n.dataset.role === role && n.dataset.name === name))
+      : 'this node has no name';
+    byPath.textContent = `--path ${path}` + count(live.filter((n) => n.dataset.path === path));
+  }
+
+  function show(to: number) {
+    cue = to;
+    for (const part of all('[data-cue]')) part.hidden = Number(part.dataset.cue) !== cue;
+    goButtons.forEach((button, i) => {
+      if (i === cue) button.setAttribute('aria-current', 'step');
+      else button.removeAttribute('aria-current');
+    });
+    entries.forEach((entry, i) => {
+      entry.hidden = i > cue;
+      entry.classList.toggle('current', i === cue);
+    });
+    back.disabled = cue === 0;
+    next.disabled = cue === entries.length - 1;
+    log.scrollTop = entries[cue].offsetTop - log.offsetTop - 12;
+    const first = all('.tree .node').find((node) => !node.closest('[hidden]') && node.matches('.target, .candidate'));
+    pick(first?.dataset.id ?? liveNodes()[0]?.dataset.id);
+  }
+
+  goButtons.forEach((button, i) => button.addEventListener('click', () => show(i)));
+  for (const button of [back, next]) {
+    button.addEventListener('click', () => {
+      show(cue + Number(button.dataset.move));
+      // A disabled button drops focus.
+      if (button.disabled) (button === next ? back : next).focus();
+    });
+  }
+  for (const node of all('[data-id]')) node.addEventListener('click', () => pick(node.dataset.id));
+  show(cue);
+</script>
+<style>
+  .intro {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.4rem 2.5rem;
+    margin-bottom: 1rem;
+  }
+  h2,
+  h3,
+  h4,
+  p {
+    margin: 0;
+  }
+  h2 {
+    color: var(--ink);
+    font-size: 1.5rem;
+    line-height: 1.25;
+  }
+  .intro p {
+    max-width: 38rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+  .intro a {
+    color: var(--primary);
+    text-underline-offset: 0.2em;
+  }
+  .desk {
+    display: grid;
+    grid-template-columns: 14.75rem minmax(0, 1fr) minmax(0, 1.18fr);
+    grid-template-areas: 'bar bar bar' 'cues screen tree' 'log log file';
+    border: 1.5px solid var(--border-control);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .bar {
+    grid-area: bar;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.5rem;
+    padding: 0.9rem 1.2rem;
+    border-bottom: 1px solid var(--line);
+  }
+  h3 {
+    color: var(--ink);
+    font-size: 1.125rem;
+    line-height: 1.35;
+    letter-spacing: -0.02em;
+  }
+  h3 span {
+    margin-right: 0.5rem;
+    color: var(--muted);
+    font-weight: 450;
+    font-variant-numeric: tabular-nums;
+  }
+  .now p {
+    color: var(--copy);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+  .move {
+    display: flex;
+    gap: 0.5rem;
+  }
+  .move button {
+    padding: 0.55rem 1.1rem;
+    border: 1.5px solid var(--border-control);
+    border-radius: 6px;
+    background: none;
+    color: var(--ink);
+    font: 600 0.9375rem/1.3 var(--sl-font);
+    cursor: pointer;
+  }
+  .move [data-move='1'] {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--canvas);
+  }
+  .move button:disabled {
+    border: 1.5px dotted var(--border-control);
+    background: none;
+    color: var(--muted);
+    cursor: default;
+  }
+  .cues {
+    grid-area: cues;
+    margin: 0;
+    padding: 0.7rem;
+    border-right: 1px solid var(--line);
+    list-style: none;
+  }
+  .cues button {
+    display: grid;
+    grid-template-columns: 1.3rem 1fr auto;
+    gap: 0.35rem;
+    align-items: baseline;
+    width: 100%;
+    padding: 0.55rem;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--copy);
+    font: 450 0.875rem/1.35 var(--sl-font);
+    text-align: left;
+    cursor: pointer;
+  }
+  .cues button:hover {
+    color: var(--primary);
+  }
+  .cues [aria-current] {
+    background: var(--tint);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .n {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .code {
+    color: var(--muted);
+    font: 450 0.8125rem/1.4 var(--sl-font-mono);
+  }
+  .code.bad {
+    color: var(--pink);
+  }
+  .pane {
+    min-width: 0;
+    padding: 0.9rem 1.2rem 1.2rem;
+  }
+  h4 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 1.8rem;
+    margin-bottom: 0.65rem;
+    color: var(--ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .clock {
+    color: var(--muted);
+    font: 450 0.8125rem/1.4 var(--sl-font-mono);
+  }
+  .screen {
+    grid-area: screen;
+  }
+  .tree {
+    grid-area: tree;
+    min-height: 34rem;
+    border-left: 1px solid var(--line);
+  }
+  .gone {
+    display: grid;
+    place-items: center;
+    min-height: 20.5rem;
+    padding: 1.5rem;
+    border: 1.5px dashed var(--border-control);
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 0.875rem;
+    text-align: center;
+  }
+  .ways {
+    margin: 1rem 0 0.2rem;
+  }
+  dl {
+    margin: 0;
+    font-size: 0.8125rem;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin: 0 0 0.5rem;
+    color: var(--ink);
+    font-family: var(--sl-font-mono);
+    overflow-wrap: anywhere;
+  }
+  .log {
+    grid-area: log;
+    border-top: 1px solid var(--line);
+  }
+  .file {
+    grid-area: file;
+    border-top: 1px solid var(--line);
+    border-left: 1px solid var(--line);
+    font-size: 0.875rem;
+    color: var(--copy);
+  }
+  .entries {
+    height: 13rem;
+    overflow: auto;
+  }
+  .entry {
+    margin-bottom: 0.7rem;
+    padding-left: 0.8rem;
+    border-left: 3px solid transparent;
+  }
+  .entry p {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .entry code {
+    color: var(--copy);
+    font: 450 0.8125rem/1.6 var(--sl-font-mono);
+    overflow-wrap: anywhere;
+  }
+  .entry .code {
+    flex: none;
+    padding-right: 0.4rem;
+  }
+  .current {
+    border-color: var(--primary);
+  }
+  .current code {
+    color: var(--ink);
+  }
+  pre {
+    margin: 0.35rem 0 0;
+    color: var(--copy);
+    font: 400 0.8125rem/1.6 var(--sl-font-mono);
+    overflow-x: auto;
+  }
+  .entry pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 68rem) {
+    .desk {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+      grid-template-areas: 'bar bar' 'screen tree' 'log log' 'file file';
+    }
+    .cues {
+      display: none;
+    }
+    .file {
+      border-left: 0;
+    }
+  }
+  @media (max-width: 46rem) {
+    .desk {
+      display: block;
+    }
+    .bar {
+      position: sticky;
+      top: var(--sl-nav-height);
+      z-index: 2;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.7rem;
+      border-radius: 7px 7px 0 0;
+      background: var(--surface);
+    }
+    .move button {
+      flex: 1;
+    }
+    .pane {
+      padding-inline: 0.9rem;
+    }
+    .tree {
+      min-height: 0;
+      border-left: 0;
+      border-top: 1px solid var(--line);
+    }
+    .entries {
+      height: auto;
+      max-height: 15rem;
+    }
+  }
+</style>

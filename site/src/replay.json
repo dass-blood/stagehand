@@ -1,0 +1,1176 @@
+{
+  "version": "0.1.0",
+  "steps": [
+    {
+      "args": [
+        "launch",
+        "./checklist",
+        "--record",
+        "checklist.json"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "1 of 3 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                },
+                {
+                  "id": "763843c835a4e869",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "28ee4c52eee60d61",
+                      "role": "switch",
+                      "name": "Water plants",
+                      "checked": true,
+                      "path": "root/items/item-2/done"
+                    },
+                    {
+                      "id": "75591ed164a3a229",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-2/remove"
+                    }
+                  ],
+                  "path": "root/items/item-2"
+                },
+                {
+                  "id": "24e6c719c1f9bff7",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "f87472d94415c73a",
+                      "role": "switch",
+                      "name": "Call the bank",
+                      "checked": false,
+                      "path": "root/items/item-3/done"
+                    },
+                    {
+                      "id": "a5c3205ace506872",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-3/remove"
+                    }
+                  ],
+                  "path": "root/items/item-3"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saved",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 0
+    },
+    {
+      "args": [
+        "expect",
+        "--text",
+        "1 of 3 done"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "1 of 3 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                },
+                {
+                  "id": "763843c835a4e869",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "28ee4c52eee60d61",
+                      "role": "switch",
+                      "name": "Water plants",
+                      "checked": true,
+                      "path": "root/items/item-2/done"
+                    },
+                    {
+                      "id": "75591ed164a3a229",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-2/remove"
+                    }
+                  ],
+                  "path": "root/items/item-2"
+                },
+                {
+                  "id": "24e6c719c1f9bff7",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "f87472d94415c73a",
+                      "role": "switch",
+                      "name": "Call the bank",
+                      "checked": false,
+                      "path": "root/items/item-3/done"
+                    },
+                    {
+                      "id": "a5c3205ace506872",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-3/remove"
+                    }
+                  ],
+                  "path": "root/items/item-3"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saved",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 0,
+      "recorded": {
+        "op": "expect",
+        "text": "1 of 3 done"
+      }
+    },
+    {
+      "args": [
+        "click",
+        "--role",
+        "button",
+        "--name",
+        "Clear done"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "0 of 2 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                },
+                {
+                  "id": "24e6c719c1f9bff7",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "f87472d94415c73a",
+                      "role": "switch",
+                      "name": "Call the bank",
+                      "checked": false,
+                      "path": "root/items/item-3/done"
+                    },
+                    {
+                      "id": "a5c3205ace506872",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-3/remove"
+                    }
+                  ],
+                  "path": "root/items/item-3"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saving",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 0,
+      "recorded": {
+        "op": "click",
+        "role": "button",
+        "name": "Clear done"
+      }
+    },
+    {
+      "args": [
+        "click",
+        "--role",
+        "button",
+        "--name",
+        "Remove"
+      ],
+      "status": 1,
+      "stdout": "",
+      "stderr": "stagehand: ambiguous: 2 nodes match role=\"button\" name=\"Remove\"; add path, id or index\ncandidates:\n  [0] button \"Remove\" (near \"Buy milk\") #9b808f6b33a1c654\n  [1] button \"Remove\" (near \"Call the bank\") #a5c3205ace506872\n",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "0 of 2 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                },
+                {
+                  "id": "24e6c719c1f9bff7",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "f87472d94415c73a",
+                      "role": "switch",
+                      "name": "Call the bank",
+                      "checked": false,
+                      "path": "root/items/item-3/done"
+                    },
+                    {
+                      "id": "a5c3205ace506872",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-3/remove"
+                    }
+                  ],
+                  "path": "root/items/item-3"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saving",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 0
+    },
+    {
+      "args": [
+        "click",
+        "--path",
+        "root/items/item-3/remove"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "0 of 1 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saving",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 0,
+      "recorded": {
+        "op": "click",
+        "path": "root/items/item-3/remove"
+      }
+    },
+    {
+      "args": [
+        "expect",
+        "--name",
+        "Call the bank",
+        "--absent"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "0 of 1 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saving",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 0,
+      "recorded": {
+        "op": "expect",
+        "name": "Call the bank",
+        "absent": true
+      }
+    },
+    {
+      "args": [
+        "expect",
+        "--text",
+        "Saving"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "0 of 1 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saving",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 0,
+      "recorded": {
+        "op": "expect",
+        "text": "Saving"
+      }
+    },
+    {
+      "args": [
+        "advance",
+        "1000"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "0 of 1 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saved",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 1000,
+      "recorded": {
+        "op": "advance",
+        "ms": 1000
+      }
+    },
+    {
+      "args": [
+        "expect",
+        "--text",
+        "Saved"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "tree": [
+        {
+          "id": "86092e92d5c21da4",
+          "role": "group",
+          "name": "",
+          "children": [
+            {
+              "id": "05d514114cb42388",
+              "role": "heading",
+              "name": "Checklist",
+              "path": "root/title"
+            },
+            {
+              "id": "119501a8c1c3e18c",
+              "role": "text",
+              "name": "0 of 1 done",
+              "path": "root/summary"
+            },
+            {
+              "id": "4ba831f7dc07263e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "4a03841a9c2cd472",
+                  "role": "text_field",
+                  "name": "New item",
+                  "value": "",
+                  "path": "root/new/draft"
+                },
+                {
+                  "id": "6177b730606fea92",
+                  "role": "button",
+                  "name": "Add",
+                  "disabled": true,
+                  "path": "root/new/add"
+                }
+              ],
+              "path": "root/new"
+            },
+            {
+              "id": "4b2297c9144baa3b",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "55d73504b876507a",
+                  "role": "group",
+                  "name": "",
+                  "children": [
+                    {
+                      "id": "c637dde8b9e4691c",
+                      "role": "switch",
+                      "name": "Buy milk",
+                      "checked": false,
+                      "path": "root/items/item-1/done"
+                    },
+                    {
+                      "id": "9b808f6b33a1c654",
+                      "role": "button",
+                      "name": "Remove",
+                      "path": "root/items/item-1/remove"
+                    }
+                  ],
+                  "path": "root/items/item-1"
+                }
+              ],
+              "path": "root/items"
+            },
+            {
+              "id": "4556caffdf5fbb9e",
+              "role": "group",
+              "name": "",
+              "children": [
+                {
+                  "id": "297472664d37db39",
+                  "role": "button",
+                  "name": "Clear done",
+                  "path": "root/footer/clear"
+                },
+                {
+                  "id": "1cd2605bcdcbada2",
+                  "role": "button",
+                  "name": "Quit",
+                  "path": "root/footer/quit"
+                },
+                {
+                  "id": "9da9eb74780dcb9d",
+                  "role": "text",
+                  "name": "Saved",
+                  "path": "root/footer/status"
+                }
+              ],
+              "path": "root/footer"
+            }
+          ],
+          "path": "root"
+        }
+      ],
+      "clock": 1000,
+      "recorded": {
+        "op": "expect",
+        "text": "Saved"
+      }
+    },
+    {
+      "args": [
+        "stop"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": "",
+      "clock": 1000
+    },
+    {
+      "args": [
+        "run",
+        "./checklist",
+        "checklist.json"
+      ],
+      "status": 0,
+      "stdout": "ok     1  expect text=\"1 of 3 done\"\nok     2  click role=\"button\" name=\"Clear done\"\nok     3  click path=\"root/items/item-3/remove\"\nok     4  expect name=\"Call the bank\" absent=true\nok     5  expect text=\"Saving\"\nok     6  advance ms=1000\nok     7  expect text=\"Saved\"\npassed: 7 of 7 steps, checklist.json\n",
+      "stderr": "",
+      "clock": 1000
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+[
+  { "title": "Start the app", "note": "The checklist runs as a child process with no window. It keeps running after the command returns.", "args": ["launch", "./checklist", "--record", "checklist.json"] },
+  { "title": "Check the first screen", "note": "Water plants starts out done, so the summary counts one of three.", "args": ["expect", "--text", "1 of 3 done"] },
+  { "title": "Clear done items", "note": "One button has this name, so the click goes through. Water plants leaves the tree.", "args": ["click", "--role", "button", "--name", "Clear done"] },
+  { "title": "Ask for Remove", "note": "Two buttons match. Nothing is clicked. Each candidate names the item next to it in near.", "args": ["click", "--role", "button", "--name", "Remove"] },
+  { "title": "Use the path", "note": "A path of view keys points at one row. Call the bank is removed.", "args": ["click", "--path", "root/items/item-3/remove"] },
+  { "title": "Check the item is gone", "note": "--absent passes when nothing in the tree has this name.", "args": ["expect", "--name", "Call the bank", "--absent"] },
+  { "title": "Catch the pending save", "note": "The app saves one second after a change. Its clock has not moved yet.", "args": ["expect", "--text", "Saving"] },
+  { "title": "Move the clock", "note": "The one-second timer fires inside this command. There is no real wait.", "args": ["advance", "1000"] },
+  { "title": "Check the save", "note": "The status text has the same id as before and a new name.", "args": ["expect", "--text", "Saved"] },
+  { "title": "Stop the session", "note": "The app gets quit and exits. checklist.json holds the seven steps that passed.", "args": ["stop"] },
+  { "title": "Replay the recording", "note": "run starts a fresh process, repeats the seven steps and stops it. This is the line to put in CI.", "args": ["run", "./checklist", "checklist.json"] }
+]

@@ -1,0 +1,77 @@
+@import '@fontsource-variable/instrument-sans/index.css';
+@import '@fontsource-variable/jetbrains-mono/index.css';
+
+:root {
+  --canvas:#191622;
+  --surface:#262135;
+  --primary:#c3a6ff;
+  --pink:#f5afcd;
+  --muted:#c0b9cf;
+  --line:#433b55;
+  --ink:#faf8ff;
+  --copy:#ddd7eb;
+  --tint:#362d4b;
+  --border-control:#9084a8;
+  --branch:#6f6388;
+  --sl-font:'Instrument Sans Variable',system-ui,sans-serif;
+  --sl-font-mono:'JetBrains Mono Variable',ui-monospace,monospace;
+}
+:root[data-theme=light] {
+  --canvas:#f9f7fd;
+  --surface:#fff;
+  --primary:#6740b1;
+  --pink:#973765;
+  --muted:#5e546f;
+  --line:#d9d2e6;
+  --ink:#211931;
+  --copy:#423a53;
+  --tint:#f3eefc;
+  --border-control:#776b89;
+  --branch:#a79bbd;
+}
+:root[data-theme] {
+  --sl-color-black:var(--canvas);
+  --sl-color-white:var(--ink);
+  --sl-color-gray-1:var(--ink);
+  --sl-color-gray-2:var(--copy);
+  --sl-color-gray-3:var(--muted);
+  --sl-color-gray-4:var(--border-control);
+  --sl-color-gray-5:var(--line);
+  --sl-color-gray-6:var(--surface);
+  --sl-color-gray-7:var(--surface);
+  --sl-color-bg-nav:var(--canvas);
+  --sl-color-bg-sidebar:var(--canvas);
+  --sl-color-bg-inline-code:var(--tint);
+  --sl-color-accent:var(--primary);
+  --sl-color-accent-high:var(--primary);
+  --sl-color-accent-low:var(--tint);
+  --sl-color-text-invert:var(--canvas);
+  --sl-color-hairline:var(--line);
+  --sl-color-hairline-light:var(--line);
+  --sl-color-hairline-shade:var(--line);
+  --sl-sidebar-width:17.5rem;
+}
+html:not([data-has-sidebar]) {--sl-content-width:75rem;--sl-main-pad:0}
+html[data-has-hero] .sl-markdown-content {margin:0}
+html[data-has-hero] .content-panel {padding-block:0}
+:focus-visible {outline:3px solid var(--pink);outline-offset:3px}
+/* Ligatures would draw -- and :// as something other than what gets copied. */
+:is(code,pre,kbd,dd) {font-variant-ligatures:none !important}
+::selection {background:var(--primary);color:var(--canvas)}
+h1,h2,h3 {letter-spacing:-.028em;text-wrap:balance}
+.sl-markdown-content :is(p,li) {overflow-wrap:anywhere}
+.sl-markdown-content :is(td,th) {overflow-wrap:normal}
+.sl-markdown-content :is(td,th) {padding:.6em .8em}
+.sl-markdown-content th {background:var(--surface)}
+.sl-markdown-content a {text-underline-offset:.2em}
+.sl-markdown-content :not(pre)>code {border-radius:4px}
+.sl-markdown-content h2:not(.not-content *) {font-size:1.65rem}
+.sl-markdown-content h3:not(.not-content *) {font-size:1.25rem}
+.sidebar-content a[aria-current=page] {background:var(--tint);color:var(--primary);box-shadow:inset 3px 0 var(--primary)}
+.sidebar-content summary {font-weight:600}
+[data-open-modal] {border-radius:10px}
+@media(min-width:50rem) {
+  .sl-markdown-content td code {white-space:nowrap}
+  :root:not([data-has-sidebar]) {--sl-nav-height:4.6rem;--sl-nav-pad-x:var(--sl-content-pad-x)}
+  .mast [data-open-modal] {width:clamp(12rem,20vw,18rem);background:var(--surface);color:var(--muted)}
+}

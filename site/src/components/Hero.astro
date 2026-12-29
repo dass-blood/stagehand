@@ -1,0 +1,142 @@
+---
+import Copy from './Copy.astro';
+const base = import.meta.env.BASE_URL;
+const command = 'stagehand run ./counter examples/counter/scenario.json';
+const output = `ok     1  expect text="Clicked 0 times"
+ok     2  click role="button" name="Add one"
+ok     3  click role="button" name="Add one"
+ok     4  expect text="Clicked 2 times"
+ok     5  key chord="enter" role="button" name="Add one"
+ok     6  expect text="Clicked 3 times"
+ok     7  click role="button" name="Reset"
+ok     8  expect text="Clicked 0 times"
+passed: 8 of 8 steps, examples/counter/scenario.json`;
+---
+
+<div class="hero">
+  <div class="pitch">
+    <h1 id="_top" data-page-title>Test Blood UIs without a window.</h1>
+    <p>
+      stagehand runs your <code>pkg/ui</code> app headless, drives it by role and name, and replays the same steps in
+      CI.
+    </p>
+    <nav aria-label="Start here">
+      <a class="first" href={base + 'quickstart/'}>Quick start</a>
+      <a href={base + 'reference/cli/'}>CLI reference</a>
+    </nav>
+  </div>
+  <div class="run" data-copy-scope>
+    <div class="command">
+      <code>{command}</code>
+      <Copy from="code" />
+    </div>
+    <pre tabindex="0" aria-label="Output">{output}</pre>
+  </div>
+</div>
+<style>
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: 1.5rem clamp(2rem, 5vw, 4.5rem);
+    align-items: center;
+    padding-block: clamp(1.5rem, 4.5vh, 3.25rem) clamp(2.25rem, 5vh, 3.5rem);
+  }
+  h1 {
+    margin: 0;
+    color: var(--ink);
+    font-size: clamp(2.5rem, 5.1vw, 4.25rem);
+    font-weight: 700;
+    line-height: 1.02;
+    letter-spacing: -0.038em;
+  }
+  p {
+    max-width: 33rem;
+    margin: 1.2rem 0 0;
+    color: var(--copy);
+    font-size: 1.125rem;
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+  p code {
+    font-size: 0.94em;
+  }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1.6rem;
+  }
+  a {
+    padding: 0.7rem 1.2rem;
+    border: 1.5px solid var(--border-control);
+    border-radius: 6px;
+    color: var(--ink);
+    font-weight: 600;
+    line-height: 1.3;
+    text-decoration: none;
+  }
+  a:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+  .first {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--canvas);
+  }
+  .first:hover {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--canvas);
+  }
+  .run {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .command {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.8rem 0.9rem 0.8rem 1.2rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .command code {
+    color: var(--ink);
+    font: 500 0.8125rem/1.55 var(--sl-font-mono);
+    overflow-wrap: anywhere;
+  }
+  pre {
+    margin: 0;
+    padding: 1rem 1.2rem 1.1rem;
+    overflow-x: auto;
+    color: var(--copy);
+    font: 400 0.8125rem/1.72 var(--sl-font-mono);
+    border-radius: 0 0 8px 8px;
+  }
+  @media (max-width: 62rem) {
+    .hero {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 40rem) {
+    .hero {
+      padding-block: 1.25rem 2.25rem;
+    }
+    p {
+      margin-top: 0.8rem;
+      font-size: 1rem;
+    }
+    nav {
+      margin-top: 1.1rem;
+    }
+    a {
+      padding: 0.6rem 1rem;
+    }
+    pre {
+      font-size: 0.75rem;
+    }
+  }
+</style>

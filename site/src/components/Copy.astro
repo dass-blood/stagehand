@@ -1,0 +1,52 @@
+---
+interface Props {
+  /** Selector of the element whose text is copied, looked up from the closest [data-copy-scope]. */
+  from: string;
+  label?: string;
+}
+const { from, label = 'Copy' } = Astro.props;
+---
+
+<button type="button" class="copy" data-from={from}>
+  {label}
+  <span class="sr-only" role="status"></span>
+</button>
+<script>
+  document.querySelectorAll<HTMLButtonElement>('.copy').forEach((button) => {
+    const text = button.firstChild!;
+    const label = text.textContent!;
+    const status = button.querySelector('span')!;
+    button.addEventListener('click', async () => {
+      const source = button.closest('[data-copy-scope]')!.querySelector(button.dataset.from!)!;
+      let result = 'Copied';
+      try {
+        await navigator.clipboard.writeText(source.textContent!.trim());
+      } catch {
+        getSelection()!.selectAllChildren(source);
+        result = 'Press Ctrl+C';
+      }
+      text.textContent = status.textContent = result;
+      setTimeout(() => {
+        text.textContent = label;
+        status.textContent = '';
+      }, 1800);
+    });
+  });
+</script>
+<style>
+  .copy {
+    flex: none;
+    min-width: 4.6rem;
+    padding: 0.3rem 0.7rem;
+    border: 1px solid var(--border-control);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--copy);
+    font: 500 0.8125rem/1.4 var(--sl-font);
+    cursor: pointer;
+  }
+  .copy:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+</style>

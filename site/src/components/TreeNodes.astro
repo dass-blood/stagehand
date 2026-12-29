@@ -1,0 +1,133 @@
+---
+import type { Node } from '../lib/replay';
+interface Props {
+  nodes: Node[];
+}
+const { nodes } = Astro.props;
+const states = (node: Node) =>
+  [
+    node.value !== undefined && `value="${node.value}"`,
+    node.checked !== undefined && (node.checked ? 'checked' : 'unchecked'),
+    node.disabled && 'disabled',
+  ].filter(Boolean);
+---
+
+<ul>
+  {
+    nodes.map((node) => (
+      <li>
+        <button
+          type="button"
+          class:list={['node', node.mark, { target: node.target, candidate: node.candidate !== undefined }]}
+          data-id={node.id}
+          data-path={node.path}
+          data-role={node.role}
+          data-name={node.name}
+          data-removed={node.mark === 'removed'}
+          aria-pressed="false"
+        >
+          {node.candidate !== undefined && <b>[{node.candidate}]</b>}
+          <span class="role">{node.role}</span>
+          {node.name && <span class="name">"{node.name}"</span>}
+          {states(node).map((state) => (
+            <span class="state">{state}</span>
+          ))}
+          {node.mark !== 'same' && <span class="mark">{node.mark}</span>}
+        </button>
+        {node.children.length > 0 && <Astro.self nodes={node.children} />}
+      </li>
+    ))
+  }
+</ul>
+<style>
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    position: relative;
+  }
+  li ul {
+    padding-left: 1.5rem;
+  }
+  /* The branches of the banner: a rail down the parent, an elbow into each child. */
+  li li::before,
+  li li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: -0.95rem;
+    border-left: 1.5px solid var(--branch);
+  }
+  li li::before {
+    top: -0.2rem;
+    width: 0.75rem;
+    height: 1.05rem;
+    border-bottom: 1.5px solid var(--branch);
+    border-bottom-left-radius: 4px;
+  }
+  li li:not(:last-child)::after {
+    top: 0;
+    bottom: 0;
+  }
+  .node {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0 0.5rem;
+    margin: 1px 0;
+    padding: 0.08rem 0.42rem;
+    border: 1.5px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: var(--ink);
+    font: 400 0.8125rem/1.45 var(--sl-font-mono);
+    text-align: left;
+    cursor: pointer;
+  }
+  .role,
+  .state,
+  .mark {
+    color: var(--muted);
+  }
+  .node:hover {
+    background: var(--tint);
+  }
+  .node[aria-pressed='true'] {
+    border-color: var(--primary);
+  }
+  .target {
+    background: var(--primary);
+  }
+  .target:hover {
+    background: var(--primary);
+  }
+  .target,
+  .target .role,
+  .target .state,
+  .target .mark {
+    color: var(--canvas);
+  }
+  .target[aria-pressed='true'] {
+    border-color: var(--ink);
+  }
+  .candidate {
+    border: 1.5px dashed var(--pink);
+  }
+  .candidate[aria-pressed='true'] {
+    border-style: solid;
+    border-color: var(--pink);
+  }
+  .candidate b,
+  .changed .mark {
+    color: var(--pink);
+    font-weight: 500;
+  }
+  .target.changed .mark {
+    color: var(--canvas);
+  }
+  .removed .role,
+  .removed .name,
+  .removed .state {
+    text-decoration: line-through;
+  }
+</style>

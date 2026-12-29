@@ -1,0 +1,48 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro';
+import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro';
+import { Image } from 'astro:assets';
+import icon from '../../../assets/icon.png';
+import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
+const base = import.meta.env.BASE_URL;
+---
+<div class="mast">
+  <a class="brand" href={base}><Image src={icon} width={36} height={36} densities={[1, 2]} alt="" loading="eager" />stagehand</a>
+  <nav aria-label="Main">
+    <a href={base+'overview/'}>Docs</a>
+    <a href={base+'guides/instrument/'}>Guides</a>
+    <a href={base+'reference/cli/'}>Reference</a>
+  </nav>
+  <Search />
+  <div class="tools"><SocialIcons /><ThemeSelect /></div>
+</div>
+<script>
+  // The button shows "Search Ctrl K". Its accessible name should say the same, with spaces.
+  const search = document.querySelector('button[data-open-modal]');
+  const keys = search?.querySelector('kbd');
+  if (search && keys) {
+    keys.before(' ');
+    keys.querySelector('kbd')?.after(' ');
+    search.setAttribute('aria-label', search.textContent!.trim());
+  }
+</script>
+<style>
+  .mast, .brand, nav, .tools {display:flex;align-items:center}
+  .mast {width:100%;height:100%;gap:clamp(.65rem,2.1vw,2rem)}
+  :global(html:not([data-has-sidebar])) .mast {max-width:67.5rem;margin:auto}
+  a {color:var(--sl-color-text);text-decoration:none}
+  .brand {font-size:1.35rem;font-weight:750;letter-spacing:-.035em;gap:.45rem;color:var(--sl-color-white)}
+  img {border-radius:25%}
+  nav {gap:1.6rem;font-size:.92rem;font-weight:550;margin-inline:1rem auto}
+  a:hover {color:var(--primary)}
+  .tools {gap:1.25rem}
+  @media(max-width:59rem) {nav {display:none} .brand {margin-inline-end:auto}}
+  @media(max-width:49.99rem) {
+    :global([data-has-sidebar]) .tools {display:none}
+    .tools {gap:.6rem;font-size:.875rem}
+    .tools :global(a) {padding:.4rem;margin:0}
+    .brand {font-size:1.15rem}
+    img {width:29px;height:29px}
+  }
+  @media(max-width:22rem) {.tools :global(a) {display:none}}
+</style>
