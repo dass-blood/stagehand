@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Blood 0.0.25](https://img.shields.io/badge/blood-0.0.25-b3202a)](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 
-# stagehand
+# <img src="assets/icon.png" width="36" height="36" align="absmiddle" alt=""> stagehand
 
 Drive a Blood `pkg/ui` app from another process through its accessibility tree. It opens no window and needs no GPU or display server.
 
