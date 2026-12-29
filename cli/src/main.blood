@@ -144,6 +144,8 @@ struct Stop { to: SessionArgs }
 @derive(cli.Command)
 @cli.Command(
     name: "stagehand"
+    // The same as in package.blood; an end-to-end test compares them.
+    version: "0.1.0"
     about: "Drive a Blood pkg/ui app without a display."
     after_help: "Exit status: 0 ok, 1 a step failed, 2 bad usage, 3 the app or session is gone"
 )

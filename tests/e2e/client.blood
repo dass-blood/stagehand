@@ -98,10 +98,15 @@ priv fn endpoint_tests(mut r: Report, tcp: bool)
     } }?
 }
 
-fn client_tests(mut r: Report)
+fn client_tests(mut r: Report, root: str)
     needs {
         std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Unix
     } fails { std.sys.IoError } {
+    r.test("client: --version is the package's version") { s => try {
+        let manifest = std.text.from_utf8_lossy(io(try std.sys.Fs.read(std.path.join(root, "cli/package.blood")))?)
+        has(manifest, "version: \"${s.ok(["--version"])?.trim()}\"")?
+    } }?
+
     r.test("client: a crash reports the status and stderr") { s => try {
         let out = s.run_fake(3, "crash", [])?
         has(out, "exited with status 7")?

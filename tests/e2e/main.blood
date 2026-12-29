@@ -53,7 +53,7 @@ priv fn run_all(o: Options) -> u8
     let r = Report { bin: std.path.resolve(o.bin)?, only: o.only.clone() }
     counter_tests(mut r, root)?
     checklist_tests(mut r, root)?
-    client_tests(mut r)?
+    client_tests(mut r, root)?
     let ms = (std.sys.Clock.now() - began) / 1_000_000
     std.sys.Stdio.write_out("${r.ran - r.failed.len()} of ${r.ran} end-to-end tests passed in $ms ms\n")?
     if r.ran > 0 && r.failed.is_empty() { 0 } else { 1 }
