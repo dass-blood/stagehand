@@ -68,6 +68,8 @@ The client lives in its own package under `cli/` and uses only Blood's `std`, wi
 
 Sessions use a Unix socket on Linux and macOS. Blood's `std` has none on Windows, so there the client uses a loopback TCP port, guarded by a random token in a file under your `%LOCALAPPDATA%`. A tool that runs `stagehand launch` inside a job object that kills its processes on close will end the session along with the command.
 
+For a coding agent, `npx skills add dass-blood/stagehand` installs [`skills/stagehand/SKILL.md`](skills/stagehand/SKILL.md), a one-page reference for wiring an app, the selectors and the limits.
+
 ## Wire up an app
 
 Add the library to `package.blood`, next to `ui`:
@@ -77,7 +79,7 @@ deps: [
     Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
     Dep {
         name: "stagehand"
-        source: .Git { url: "https://github.com/dass-blood/stagehand.git", branch: "main" }
+        source: .Git { url: "https://github.com/dass-blood/stagehand.git", tag: "v0.1.0" }
         caps: [.Env, .Stdio]
     },
 ]
