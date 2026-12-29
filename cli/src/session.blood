@@ -4,7 +4,7 @@ namespace stagehand.cli
 
 const RECORDED_OPS: [str; 6] = ["click", "type", "key", "scroll", "expect", "advance"]
 const PRIVATE_DIR: u32 = 448 // 0700
-/// How long a client may take to send its token.
+/// How long a client may take to send its whole token.
 const TOKEN_NS: u64 = 1_000_000_000
 /// How often an idle broker empties the app's pipes, and how often while there is something in them.
 const IDLE_NS: u64 = 250_000_000
@@ -152,14 +152,19 @@ priv fn serve_client(mut b: Broker, client: std.os.Fd) -> Woke
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
     let lines = Lines {}
     let known = b.token.is_none()
+    let token_by = std.sys.Clock.now() + TOKEN_NS
     let open = true
-    while open {
-        while lines.next() is .Some(line) {
+    while true {
+        let next = lines.next()
+        // The last line may lack its newline.
+        if next is .None && !open { next = lines.rest() }
+        if move next is .Some(line) {
             if !known {
                 known = std.crypto.ct_eq(line, std.bytes.of_str(b.token.clone() ?? ""))
                 if !known { return .Late }
                 continue
             }
+            if is_blank(line) { continue }
             let (reply, done) = answer(mut b, line)
             if done {
                 b.last = .Some(reply.encode())
@@ -167,8 +172,15 @@ priv fn serve_client(mut b: Broker, client: std.os.Fd) -> Woke
             }
             let woke = send_line(mut b, client, reply.encode())?
             if !(woke is .Ready) { return woke }
+            continue
         }
-        let limit = if known { b.timeout_ns } else { TOKEN_NS }
+        if !open { return .Late }
+        let limit = b.timeout_ns
+        if !known {
+            if lines.buf.len() > TOKEN_BYTES * 2 { return .Late }
+            let now = std.sys.Clock.now()
+            limit = if now < token_by { token_by - now } else { 0 }
+        }
         let woke = wait_for(mut b, client, .Readable, .Some(limit))?
         if !(woke is .Ready) { return woke }
         open = std.sys.Net.recv(client, mut lines.buf)? > 0
@@ -236,7 +248,6 @@ priv fn hold_session(o: Launch) -> Option<Farewell>
     }
     // Holding the lock means anything left here is from a broker that died.
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
-    if o.record is .Some(file) { std.sys.Fs.write_atomic(file, std.bytes.of_str(scenario_text([])))? }
 
     let signals = std.sys.Signals.open([.Term, .Int, .Hup])?
     defer { std.sys.Signals.close(move signals) catch { e => log(e) } }
@@ -253,6 +264,8 @@ priv fn hold_session(o: Launch) -> Option<Farewell>
     let (listener, token) = listen_at(path)?
     b.token = token
     defer close_socket(move listener, path)
+    // Not before the app is up: a launch that fails must not leave a file that the next one refuses.
+    if o.record is .Some(file) { std.sys.Fs.write_atomic(file, std.bytes.of_str(scenario_text([])))? }
     report(done_reply())?
     let last = serve(mut b, listener)?
     let .Some(client) = move last else { return .None }
@@ -271,10 +284,34 @@ fn broker(o: Launch) -> u8
     }
     if move last is .Some(f) {
         let Farewell { client, reply } = move f
-        std.sys.Net.send(client, "$reply\n") catch { e => log(e) }
+        send_last(client, "$reply\n", to_ns(o.timeout)) catch { e => log(e) }
         std.sys.Net.close_quiet(move client)
     }
     0
+}
+
+/// Writes all of `text`, for at most `limit_ns`. The app's last output can be more than a socket takes
+/// at once.
+priv fn send_last(client: std.os.Fd, text: str, limit_ns: u64)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) catch { e => log(e) } }
+    std.sys.Poll.register_fd(mut poller, client.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))?
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(text)
+    let events: Vec<std.sys.PollEvent> = []
+    let deadline = std.sys.Clock.now() + limit_ns
+    let sent: u64 = 0
+    while sent < bytes.len() {
+        try { sent += std.sys.Net.send_from(client, bytes, sent)? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                let now = std.sys.Clock.now()
+                if now >= deadline { fail std.sys.io(.TimedOut, "client") }
+                let _ = std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now))?
+            }
+            e => fail e
+        }
+    }
 }
 
 priv fn broke(p: Problem) -> u8 needs { std.sys.Stdio } {

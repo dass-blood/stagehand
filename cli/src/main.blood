@@ -17,6 +17,21 @@ impl cli.Value for Seconds {
     fn choices() -> Vec<str> { [] }
 }
 
+/// A distance to scroll. JSON has no way to write `inf` or `nan`.
+@derive(Copy)
+struct Points { n: f64 }
+
+impl cli.Value for Points {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Points fails { cli.ValueError } {
+        let text = texts[0].clone()
+        let n = std.num.parse_f64(text) catch { std.Malformed { .. } => std.f64.NAN }
+        if !std.f64.is_finite(n) { fail cli.ValueError { text, expected: "a number of points" } }
+        Points { n }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
 @derive(cli.Command)
 struct AppArgs {
     @cli.Command(positional: true, help: "A program built with the stagehand harness", complete: "files")
@@ -102,7 +117,7 @@ struct Scroll {
     to: SessionArgs
     on: Selector
     @cli.Command(positional: true, allow_non_letter_hyphens: true, help: "Points; positive reveals what is below")
-    dy: f64
+    dy: Points
 }
 
 @derive(cli.Command)
@@ -227,7 +242,7 @@ fn request_of(c: Command) -> Option<(SessionArgs, std.json.Value)> {
         }
         .Scroll(a) => {
             put_str(mut o, "op", .Some("scroll"))
-            o.push("dy", std.json.Value.from_f64(a.dy))
+            o.push("dy", std.json.Value.from_f64(a.dy.n))
             put_selector(mut o, a.on)
             a.to.clone()
         }
