@@ -83,8 +83,11 @@ jobs:
           version: ${{ env.BLOOD_VERSION }}
       - name: Build the client
         run: blood build stagehand.cli.main --target ${{ matrix.target }} -o build/stagehand${{ matrix.exe }}
+      # Not for Windows arm64. Blood 0.0.25 forbids inline assembly in the C code of downloaded packages,
+      # and the arm64 intrin.h that pkg/ui pulls in through windows.h has some.
       - name: Build an app that uses the library
-        run: blood build counter.main --target ${{ matrix.target }} -o build/counter${{ matrix.exe }}
+        if: matrix.target == 'macos-x64'
+        run: blood build counter.main --target macos-x64 -o build/counter
 
       - name: Check the CPU
         if: runner.os == 'macOS'
@@ -105,9 +108,7 @@ jobs:
       - name: Check the CPU
         if: runner.os == 'Windows'
         run: |
-          foreach ($program in 'stagehand', 'counter') {
-            $bytes = [IO.File]::ReadAllBytes("$PWD\build\$program.exe")
-            $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4)
-            '{0}: 0x{1:x4}' -f $program, $machine
-            if ($machine -ne 0xaa64) { throw "$program.exe is not for arm64" }
-          }
+          $bytes = [IO.File]::ReadAllBytes("$PWD\build\stagehand.exe")
+          $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4)
+          'stagehand.exe: 0x{0:x4}' -f $machine
+          if ($machine -ne 0xaa64) { throw 'stagehand.exe is not for arm64' }

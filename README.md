@@ -34,7 +34,7 @@ Where it stands on each system:
 | Linux arm64, macOS arm64, Windows x86-64 | CI is set up to run the full suite natively |
 | macOS x86-64, Windows arm64 | cross-compiled only; CI checks that they link, and nothing runs them |
 
-Blood itself calls both Windows targets experimental, and does not test macOS x86-64 or Windows arm64 beyond compiling for them. Treat those last two as untested.
+Blood itself calls both Windows targets experimental, and does not test macOS x86-64 or Windows arm64 beyond compiling for them. Treat those last two as untested. On Windows arm64 only the client builds: Blood 0.0.25 cannot compile `pkg/ui` for it, so there is no app to drive natively yet.
 
 If the Wayland, X11 and font development packages are installed when you build on Linux, `pkg/ui` links them, and the binary then needs those shared libraries wherever it runs, headless or not.
 
@@ -56,7 +56,7 @@ Tagged versions have built binaries on the [releases page](https://github.com/da
 
 The client lives in its own package under `cli/` and uses only Blood's `std`, with no C code. Apps that depend on the library do not pull it in.
 
-Sessions use a Unix socket on Linux and macOS. Blood's `std` has none on Windows, so there the client uses a loopback TCP port, guarded by a random token in a file under your `%LOCALAPPDATA%`.
+Sessions use a Unix socket on Linux and macOS. Blood's `std` has none on Windows, so there the client uses a loopback TCP port, guarded by a random token in a file under your `%LOCALAPPDATA%`. A tool that runs `stagehand launch` inside a job object that kills its processes on close will end the session along with the command.
 
 ## Wire up an app
 
