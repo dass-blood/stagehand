@@ -31,9 +31,10 @@ Where it stands on each system:
 | System | State |
 |---|---|
 | Linux x86-64 | developed here; the full test suite passes |
-| Linux arm64, macOS, Windows | everything compiles for these from Linux; not linked or run there yet |
+| Linux arm64, macOS arm64, Windows x86-64 | CI is set up to run the full suite natively |
+| macOS x86-64, Windows arm64 | cross-compiled only; CI checks that they link, and nothing runs them |
 
-Blood itself calls both Windows targets experimental, and does not test macOS x86-64 or Windows arm64 beyond compiling for them.
+Blood itself calls both Windows targets experimental, and does not test macOS x86-64 or Windows arm64 beyond compiling for them. Treat those last two as untested.
 
 If the Wayland, X11 and font development packages are installed when you build on Linux, `pkg/ui` links them, and the binary then needs those shared libraries wherever it runs, headless or not.
 
@@ -50,6 +51,8 @@ install -Dm755 stagehand ~/.local/bin/stagehand
 ```
 
 On Windows, build with `-o stagehand.exe` and put that on your `PATH`. Blood needs the Visual Studio C++ build tools there.
+
+Tagged versions have built binaries on the [releases page](https://github.com/dass-blood/stagehand/releases), with a `SHA256SUMS.txt`. They are not signed or notarized, so macOS and Windows may warn about a downloaded copy. The Linux x86-64 one needs glibc 2.34 or newer.
 
 The client lives in its own package under `cli/` and uses only Blood's `std`, with no C code. Apps that depend on the library do not pull it in.
 

@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # release.yml runs all of this before it builds anything.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Also in release.yml.
+  BLOOD_VERSION: "0.0.25"
+
+jobs:
+  lint:
+    name: Check and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+        with:
+          version: ${{ env.BLOOD_VERSION }}
+      - run: blood check
+      - run: blood lint
+
+  test:
+    name: Test ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x64, os: ubuntu-24.04 }
+          - { target: linux-arm64, os: ubuntu-24.04-arm }
+          - { target: macos-arm64, os: macos-15 }
+          # Blood calls this target experimental.
+          - { target: windows-x64, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+        with:
+          version: ${{ env.BLOOD_VERSION }}
+      - run: blood check
+      # Builds the client, the examples and fake_app, then runs blood test and the end-to-end tests.
+      # pkg/ui builds headless here: the Linux images have none of its optional Wayland and font packages.
+      - name: Build and test
+        run: blood run stagehand.e2e.main
+
+  # Blood only cross-compiles to these two, and no job here can run the tests on them. This shows that
+  # the programs link and are for the right CPU, not that they work.
+  cross:
+    name: Cross-compile ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-x64, os: macos-15, exe: "" }
+          - { target: windows-arm64, os: windows-2022, exe: .exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # As in release.yml. It also lets the client start on a Rosetta without AVX2.
+      BLOOD_CPU: generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+        with:
+          version: ${{ env.BLOOD_VERSION }}
+      - name: Build the client
+        run: blood build stagehand.cli.main --target ${{ matrix.target }} -o build/stagehand${{ matrix.exe }}
+      - name: Build an app that uses the library
+        run: blood build counter.main --target ${{ matrix.target }} -o build/counter${{ matrix.exe }}
+
+      - name: Check the CPU
+        if: runner.os == 'macOS'
+        run: |
+          for program in stagehand counter; do
+            archs=$(lipo -archs "build/$program")
+            echo "$program: $archs"
+            [ "$archs" = x86_64 ]
+          done
+      - name: Start the client under Rosetta, if the runner has it
+        if: runner.os == 'macOS'
+        run: |
+          if arch -x86_64 /usr/bin/true; then
+            build/stagehand --help
+          else
+            echo "::notice::No Rosetta on this runner, so the x86-64 client was not started"
+          fi
+      - name: Check the CPU
+        if: runner.os == 'Windows'
+        run: |
+          foreach ($program in 'stagehand', 'counter') {
+            $bytes = [IO.File]::ReadAllBytes("$PWD\build\$program.exe")
+            $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3c) + 4)
+            '{0}: 0x{1:x4}' -f $program, $machine
+            if ($machine -ne 0xaa64) { throw "$program.exe is not for arm64" }
+          }

@@ -1,0 +1,118 @@
+name: Release
+
+# A v* tag publishes a release. Started by hand on a branch, this builds the same archives and stops
+# there, leaving them as artifacts of the run. Started by hand on a tag, it publishes that tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  # Also in ci.yml.
+  BLOOD_VERSION: "0.0.25"
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build ${{ matrix.archive }}
+    needs: ci
+    strategy:
+      matrix:
+        include:
+          - { target: linux-x64, archive: linux-x86_64, os: ubuntu-24.04, native: true }
+          - { target: linux-arm64, archive: linux-arm64, os: ubuntu-24.04-arm, native: true }
+          - { target: macos-arm64, archive: macos-arm64, os: macos-15, native: true }
+          - { target: windows-x64, archive: windows-x86_64, os: windows-2022, native: true, exe: .exe }
+          # Cross-compiled, and so published without the tests having run on them.
+          - { target: macos-x64, archive: macos-x86_64, os: macos-15, native: false }
+          - { target: windows-arm64, archive: windows-arm64, os: windows-2022, native: false, exe: .exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # By default Blood builds for x86-64 CPUs with AVX2. These should start on older ones too.
+      BLOOD_CPU: generic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+        with:
+          version: ${{ env.BLOOD_VERSION }}
+
+      - name: Build the apps the tests drive
+        if: matrix.native
+        run: blood run stagehand.e2e.main
+      - name: Build the client
+        run: blood build stagehand.cli.main --release --target ${{ matrix.target }} -o build/stagehand${{ matrix.exe }}
+      - name: Test the release build
+        if: matrix.native
+        run: blood run stagehand.e2e.main -- --no-build
+
+      - name: Name the archive
+        id: name
+        shell: bash
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: echo "name=stagehand-${GITHUB_REF_NAME//\//-}-$ARCHIVE" >> "$GITHUB_OUTPUT"
+      - name: Pack
+        if: runner.os != 'Windows'
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+          COPYFILE_DISABLE: 1
+        run: |
+          mkdir "$NAME"
+          cp build/stagehand README.md LICENSE "$NAME"
+          tar czf "$NAME.tar.gz" "$NAME"
+      - name: Pack
+        if: runner.os == 'Windows'
+        env:
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          New-Item -ItemType Directory $env:NAME | Out-Null
+          Copy-Item build\stagehand.exe, README.md, LICENSE $env:NAME
+          Compress-Archive $env:NAME "$env:NAME.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: ${{ steps.name.outputs.name }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+          if-no-files-found: error
+
+  publish:
+    name: Checksums and release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+          [ "$(wc -l < SHA256SUMS.txt)" -eq 6 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS.txt
+      - name: Create the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes -- *

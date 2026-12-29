@@ -1,0 +1,99 @@
+name: Set up Blood
+description: Puts a released Blood and a C toolchain on PATH, and fetches the packages in package.lock.
+
+inputs:
+  version:
+    description: Blood version, without the v
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # pkg/ui has C sources that need Clang 19. The image stops at 18.
+    - name: Install Clang 19
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -yq --no-install-recommends clang-19 lld-19
+        echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+
+    - name: Install Blood
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) platform=linux-x86_64 ;;
+          Linux-ARM64) platform=linux-arm64 ;;
+          macOS-ARM64) platform=macos-arm64 ;;
+          *) echo "::error::Blood has no release for $RUNNER_OS $RUNNER_ARCH"; exit 1 ;;
+        esac
+        asset=blood-$VERSION-$platform.tar.gz
+        base=https://github.com/anomalyco/blood/releases/download/v$VERSION
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 -O "$base/$asset" -O "$base/SHA256SUMS.txt"
+        grep "  $asset\$" SHA256SUMS.txt | shasum -a 256 -c -
+        mkdir blood
+        tar xzf "$asset" -C blood
+        echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+        blood/blood --version
+
+    # Fetched packages are checked by hash, so git must not touch their line endings.
+    - name: Set up git
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        git config --global core.autocrlf false
+        git config --global core.eol lf
+        git config --global core.symlinks false
+
+    # The developer shell is entered for x64. Blood sets LIB aside when it cross-compiles to arm64 and
+    # finds those libraries through VCToolsInstallDir and WindowsSdkDir.
+    - name: Set up MSVC and LLVM
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $vs = & $vswhere -latest -products * -property installationPath `
+          -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.Tools.ARM64
+        if (-not $vs) { throw "No Visual Studio with the x64 and ARM64 C++ tools" }
+        $before = $env:PATH -split ';'
+        Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+        Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+        $env:PATH -split ';' | Where-Object { $_ -and $_ -notin $before } | Add-Content $env:GITHUB_PATH
+        foreach ($name in 'INCLUDE', 'LIB', 'LIBPATH', 'WindowsSdkDir', 'WindowsSDKVersion', 'VCToolsInstallDir') {
+          $value = [Environment]::GetEnvironmentVariable($name)
+          if ($value) { "$name=$value" | Add-Content $env:GITHUB_ENV }
+        }
+        # Last, so that this clang comes before the one Visual Studio may have.
+        "$env:ProgramFiles\LLVM\bin" | Add-Content $env:GITHUB_PATH
+        & "$env:ProgramFiles\LLVM\bin\clang.exe" --version
+
+    # Blood's own installer checks the archive against SHA256SUMS.txt before it unpacks anything.
+    - name: Install Blood
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        $asset = "blood-${env:VERSION}-windows-x86_64.zip"
+        $base = "https://github.com/anomalyco/blood/releases/download/v${env:VERSION}"
+        $script = "https://raw.githubusercontent.com/anomalyco/blood/v${env:VERSION}/tools/install/install.ps1"
+        $dir = "$env:RUNNER_TEMP\blood-download"
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        foreach ($url in "$base/$asset", "$base/SHA256SUMS.txt", $script) {
+          Invoke-WebRequest $url -OutFile (Join-Path $dir (Split-Path $url -Leaf)) -MaximumRetryCount 3 -RetryIntervalSec 5
+        }
+        $root = "$env:RUNNER_TEMP\blood"
+        pwsh -NoProfile -File "$dir\install.ps1" -ArchivePath "$dir\$asset" -ChecksumsPath "$dir\SHA256SUMS.txt" `
+          -InstallRoot $root -NoPathUpdate -SkipDoctor
+        if ($LASTEXITCODE -ne 0) { throw "The Blood installer failed" }
+        "$root\bin" | Add-Content $env:GITHUB_PATH
+        & "$root\bin\blood.exe" --version
+
+    # Blood does not do this by itself on a machine that has none of them.
+    - name: Fetch packages
+      shell: bash
+      run: blood pkg fetch
