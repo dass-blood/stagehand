@@ -30,9 +30,8 @@ Where it stands on each system:
 
 | System | State |
 |---|---|
-| Linux x86-64 | developed here; the full test suite passes |
-| Linux arm64, macOS arm64, Windows x86-64 | CI is set up to run the full suite natively |
-| macOS x86-64, Windows arm64 | cross-compiled only; CI checks that they link, and nothing runs them |
+| Linux x86-64 and arm64, macOS arm64, Windows x86-64 | CI runs the full test suite natively |
+| macOS x86-64, Windows arm64 | cross-compiled only; CI checks that they link, and no tests run on them |
 
 Blood itself calls both Windows targets experimental, and does not test macOS x86-64 or Windows arm64 beyond compiling for them. Treat those last two as untested. On Windows arm64 only the client builds: Blood 0.0.25 cannot compile `pkg/ui` for it, so there is no app to drive natively yet.
 
