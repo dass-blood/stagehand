@@ -33,6 +33,7 @@ test "bad values are usage errors" {
     assert request_line(["advance", "soon"]).starts_with("error: invalid value 'soon'")
     assert request_line(["run", "a", "b", "--timeout", "0"]).contains("a positive number of seconds")
     assert request_line(["run", "a", "b", "--timeout", "nan"]).contains("a positive number of seconds")
+    for dy in ["far", "nan", "inf", "1e400"] { assert request_line(["scroll", dy.clone()]).contains("a number of points") }
     assert request_line(["clik"]).starts_with("error: unrecognized subcommand 'clik'")
 }
 

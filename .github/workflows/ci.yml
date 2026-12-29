@@ -1,9 +1,26 @@
 name: CI
 
+# Nothing in the ignored files is built or tested here, and a change to them alone should not take up six
+# runners, two of them Macs. The site has its own workflow. If a job here is ever made a required check,
+# drop the list under pull_request: a check that never starts blocks the merge.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - LICENSE
+      - assets/**
+      - site/**
+      - .github/ISSUE_TEMPLATE/**
+      - .github/workflows/pages.yml
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - LICENSE
+      - assets/**
+      - site/**
+      - .github/ISSUE_TEMPLATE/**
+      - .github/workflows/pages.yml
   workflow_dispatch:
   # release.yml runs all of this before it builds anything.
   workflow_call:

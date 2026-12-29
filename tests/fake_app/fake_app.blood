@@ -50,6 +50,13 @@ priv fn play(mode: str) -> u8
             std.sys.Stdio.eprintln("index out of range")
             return 7
         }
+        // More last words than a socket takes in one write.
+        "rant" => {
+            say(READY)?
+            let _ = input.next()?
+            for i in 0..20u64 { std.sys.Stdio.eprintln("$i ${std.text.repeat("x", 50000)}") }
+            return 7
+        }
         "abort" => {
             say(READY)?
             let _ = input.next()?

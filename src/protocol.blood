@@ -65,7 +65,8 @@ pub struct NodeInfo {
     /// A list row's 1-based position and the whole list's length, realized or not.
     @std.Json(omit_empty) pos: Option<u64> = .None
     @std.Json(omit_empty) of: Option<u64> = .None
-    /// Only on the candidates of an `ambiguous` error: a named sibling, to tell them apart.
+    /// Only on candidates that all match, for an `ambiguous` error or an `index` out of range: a named
+    /// sibling, to tell them apart.
     @std.Json(omit_empty) near: Option<str> = .None
     @std.Json(omit_empty) children: Vec<NodeInfo> = []
 }

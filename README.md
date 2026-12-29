@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Blood 0.0.25](https://img.shields.io/badge/blood-0.0.25-b3202a)](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 
-# stagehand
+# <img src="assets/icon.png" width="36" height="36" align="absmiddle" alt=""> stagehand
 
 Drive a Blood `pkg/ui` app from another process through its accessibility tree. It opens no window and needs no GPU or display server.
 
@@ -56,7 +56,8 @@ git clone https://github.com/dass-blood/stagehand
 cd stagehand
 blood pkg fetch
 blood build stagehand.cli.main -o stagehand
-install -Dm755 stagehand ~/.local/bin/stagehand
+mkdir -p ~/.local/bin
+cp stagehand ~/.local/bin/
 ```
 
 On Windows, build with `-o stagehand.exe` and put that on your `PATH`. Blood needs the Visual Studio C++ build tools there.
@@ -107,7 +108,7 @@ stagehand click   SELECTOR
 stagehand type    TEXT [--clear] [SELECTOR]
 stagehand key     CHORD [SELECTOR]   enter, shift+tab, cmd+a
 stagehand scroll  DY SELECTOR
-stagehand expect  SELECTOR [CHECKS]
+stagehand expect  [SELECTOR] [CHECKS]
 stagehand advance MS
 stagehand stop
 ```
@@ -142,7 +143,7 @@ Exit status is 0 for success, 1 for a failed step, 2 for bad usage, and 3 if the
 
 `stagehand run ./counter scenario.json` starts a fresh process, stops at the first failure and exits non-zero. `--json` prints a report for CI.
 
-To record one, use `stagehand launch ./counter --record scenario.json` and work through the session by hand. Commands that succeed are saved; failed ones and `tree` are not. Steps are protocol requests, described in [docs/protocol.md](docs/protocol.md).
+To record one, use `stagehand launch ./counter --record scenario.json` and work through the session by hand. The file must not exist yet. Commands that succeed are saved; failed ones and `tree` are not. Steps are protocol requests, described in [docs/protocol.md](docs/protocol.md).
 
 ## Time
 

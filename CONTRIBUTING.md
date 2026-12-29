@@ -20,6 +20,7 @@ blood pkg fetch
 | `tests/e2e/` | the end-to-end tests |
 | `tests/fake_app/` | an app that crashes, hangs or answers nonsense on request |
 | `docs/protocol.md` | the protocol reference |
+| `site/` | the [documentation site](https://dass-blood.github.io/stagehand/) |
 
 ## Checks
 
@@ -44,7 +45,15 @@ tests/run.sh --no-build --only "counter: session"
 
 `--no-build` tests whatever is already in `build/`, so leave it out after changing code. Run one Blood build at a time in a checkout: a second one cancels the first.
 
-CI runs the same four steps on Linux x86-64 and arm64, macOS arm64 and Windows x86-64. It also cross-compiles for macOS x86-64 and Windows arm64.
+CI runs the same four steps on Linux x86-64 and arm64, macOS arm64 and Windows x86-64. It also cross-compiles for macOS x86-64 and Windows arm64. It does not start for a change to documentation alone.
+
+The site repeats much of the README and `docs/protocol.md`, so a change to those usually needs one there. To build it, with Node 24:
+
+```sh
+cd site
+npm ci
+npm run build
+```
 
 ## Changing the wire protocol
 
@@ -65,7 +74,7 @@ For a new op:
 2. Add a command to `cli/src/main.blood` and a case to `request_of`.
 3. If scenarios may use it, add it to `STEP_OPS` in `cli/src/scenario.blood`.
 4. Test the op in `src/stage_tests.blood` and the command line in `cli/src/cli_tests.blood`.
-5. Document it in `docs/protocol.md` and the README.
+5. Document it in `docs/protocol.md`, the README and the site.
 
 ## Adding a control
 
@@ -96,7 +105,7 @@ Selectors narrow: every key given has to hold. An action needs exactly one match
 - [ ] `blood check` and `blood lint` report nothing
 - [ ] `blood test` and `tests/run.sh` pass
 - [ ] new behaviour has a test that fails without the change
-- [ ] `docs/protocol.md` and the README match the code
+- [ ] `docs/protocol.md`, the README and the site match the code
 - [ ] nothing from `build/` is committed
 
 Keep a pull request to one change. Write the commit subject as an instruction ("Refuse empty paths") and use the body for the reason, if it is not obvious.

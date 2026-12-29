@@ -34,6 +34,7 @@ It moves the clock forward by the milliseconds you give. On the way it stops at 
 - Nothing else moves it. Clicking, typing and checking take no time.
 - Animations do not need it. They finish at once.
 - If the app quits partway, `advance` stops there.
+- A timer that keeps setting itself with no delay cannot hold the clock still. After it has fired 16 times in a row, the clock moves on by up to 16 ms at a time.
 
 This clock belongs to `ui.Scene`. Code that reads the system clock or sleeps by itself still gets real time. So does anything running outside `on`.
 
@@ -50,7 +51,7 @@ What is left is up to your app. State that comes from files, the network, random
 
 ## Recording
 
-`stagehand launch APP --record FILE` creates the file, then writes it again after every command that succeeds. Failed commands are left out, and so are `tree` and `stop`. You can explore, get things wrong, and still end up with a clean file.
+`stagehand launch APP --record FILE` creates the file once the app is ready, then writes it again after every command that succeeds. Failed commands are left out, and so are `tree` and `stop`. You can explore, get things wrong, and still end up with a clean file.
 
 A recording starts out as a list of actions. Add an `expect` after each one that matters. Without them a replay only shows that the controls can still be found.
 

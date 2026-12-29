@@ -1,6 +1,6 @@
 namespace stagehand.stage_tests
 
-enum Msg { Hit { row: u64 }, Text { text: str }, Start, Tick, Submit, Leave }
+enum Msg { Hit { row: u64 }, Text { text: str }, Start, Tick, Submit, Leave, Spin }
 
 struct Form {
     hits: Vec<u64> = []
@@ -8,6 +8,7 @@ struct Form {
     ticks: u64 = 0
     submitted: u64 = 0
     long: bool = false
+    spins: u64 = 0
 }
 
 priv fn draw(s: Form, mut v: ui.View<Msg>) {
@@ -18,6 +19,7 @@ priv fn draw(s: Form, mut v: ui.View<Msg>) {
         v.on_key(.Enter, ui.Mods {}, .Submit)
         v.button("start", "Start", .Start)
         v.button("leave", "Leave", .Leave)
+        v.key(.F { n: 2 }, ui.Mods {}, .Spin)
         v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Submit)
         if s.long {
             v.scroll("rows", ui.Box { h: .Fixed(100.0) }) { mut v =>
@@ -40,6 +42,10 @@ priv fn on(mut s: Form, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Submit => s.submitted += 1
         .Leave => cmds.quit()
+        .Spin => {
+            s.spins += 1
+            cmds.after(std.time.millis(0), .Spin)
+        }
     }
     move cmds
 }
@@ -66,6 +72,21 @@ test "a timer that sets a timer fires in order within one advance" {
     assert failed(ask(mut st, mut s, r#"{"op":"advance","ms":99999999999}"#), "bad_request")
 }
 
+test "a timer that keeps setting itself with no delay does not stop the clock" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    assert ok(ask(mut st, mut s, r#"{"op":"click","name":"Start"}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"key","chord":"f2"}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"advance","ms":99}"#))
+    assert s.ticks == 0
+    assert ok(ask(mut st, mut s, r#"{"op":"advance","ms":1}"#))
+    assert s.ticks == 1
+    assert ok(ask(mut st, mut s, r#"{"op":"advance","ms":200}"#))
+    assert s.ticks == 3
+    assert s.spins > 16
+    assert ok(ask(mut st, mut s, r#"{"op":"advance","ms":0}"#))
+}
+
 test "a row scrolled out of view is unreachable until scroll brings it in" {
     let s = Form { long: true }
     let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
@@ -75,6 +96,16 @@ test "a row scrolled out of view is unreachable until scroll brings it in" {
     assert failed(ask(mut st, mut s, r#"{"op":"click","name":"Open 0"}"#), "unreachable")
     assert ok(ask(mut st, mut s, r#"{"op":"click","path":"root/rows/#39/open"}"#))
     assert s.hits.len() == 1 && s.hits[0] == 39
+}
+
+test "a scroll too large for the view goes to its end" {
+    let s = Form { long: true }
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    assert ok(ask(mut st, mut s, r#"{"op":"scroll","role":"scroll_area","dy":1e300}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"click","path":"root/rows/#39/open"}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"scroll","role":"scroll_area","dy":-1e300}"#))
+    assert ok(ask(mut st, mut s, r#"{"op":"click","path":"root/rows/#0/open"}"#))
+    assert s.hits == [39, 0]
 }
 
 test "chords reach focused controls and window shortcuts" {
@@ -103,6 +134,8 @@ test "typing appends at the caret, clear replaces, and buttons are not typed int
     assert s.text == "abcd"
     assert failed(ask(mut st, mut s, r#"{"op":"type","name":"Start","text":"x"}"#), "not_editable")
     assert ok(ask(mut st, mut s, r#"{"op":"expect","role":"text_field","focused":true}"#))
+    let wrong = ask(mut st, mut s, r#"{"op":"expect","role":"text_field","focused":false}"#)
+    assert failed(wrong, "expect_failed") && wrong.contains("\"focused\":true")
     assert ok(ask(mut st, mut s, r#"{"op":"type","text":"é","clear":true}"#))
     assert s.text == "é"
     assert ok(ask(mut st, mut s, r#"{"op":"type","text":"","clear":true}"#))
@@ -144,5 +177,16 @@ test "serve greets, answers each line, and stops at quit" {
         assert out[0] == r#"{"event":"ready","protocol":1}"#
         assert out[1] == r#"{"seq":1,"ok":true,"matches":1}"#
         assert out[2] == r#"{"seq":2,"ok":true}"#
+    }
+}
+
+test "serve ignores blank lines and answers a last line without a newline" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("\r\n{\"op\":\"expect\",\"seq\":1,\"text\":\"ticks 0\"}\r\n \n{\"op\":\"expect\",\"seq\":2,\"text\":\"ticks 0\"}")
+        assert stagehand.serve(300.0, 300.0, Form {}, draw, on) == 0
+        let out = std.sys.Stdio.Capture.stdout_text()?.lines()
+        assert out.len() == 3
+        assert out[1] == r#"{"seq":1,"ok":true,"matches":1}"#
+        assert out[2] == r#"{"seq":2,"ok":true,"matches":1}"#
     }
 }

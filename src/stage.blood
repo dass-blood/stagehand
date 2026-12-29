@@ -32,6 +32,12 @@ pub struct Stage<Msg> {
 /// The virtual clock's start. Zero has a special meaning in `ui.Scene`.
 const EPOCH_NS: u64 = 1_000_000_000
 const MAX_ADVANCE_MS: u64 = 86_400_000
+/// How often in a row timers may fire without the clock moving, and how far it then moves by itself.
+const MAX_ROUNDS: u64 = 16
+const NUDGE_NS: u64 = 16_000_000
+/// More points than any view is tall. A larger `dy` could overflow the f32 that `ui.Input` takes, and
+/// `ui.Scene` ignores a wheel turn that is not finite.
+const MAX_SCROLL: f64 = 1.0e9
 
 pub fn Stage.open<S, Msg: std.Clone + std.Storable>(
     w: f32,
@@ -277,8 +283,8 @@ priv fn resolve<Msg>(st: Stage<Msg>, s: Selector) -> u64 fails { Failure } {
     hits[0]
 }
 
-priv fn refuse(code: str, message: str, n: Node) -> Failure {
-    Failure { code: code.clone(), message: message.clone(), candidates: [info(n, 0)] }
+priv fn refuse<Msg>(st: Stage<Msg>, code: str, message: str, n: Node) -> Failure {
+    Failure { code: code.clone(), message: message.clone(), candidates: [info(n, st.scene.focused().bits)] }
 }
 
 priv fn require_running<Msg>(st: Stage<Msg>) fails { Failure } {
@@ -290,12 +296,12 @@ priv fn require_running<Msg>(st: Stage<Msg>) fails { Failure } {
 priv fn control<Msg>(st: Stage<Msg>, s: Selector) -> Node fails { Failure } {
     if s.is_empty() { fail bad("a selector is required") }
     let n = st.nodes[resolve(st, s)?].clone()
-    if (n.flags & ui.DISABLED) != 0 { fail refuse("disabled", "${role_name(n.role)} ${std.json.encode(n.name)} is disabled", n) }
+    if (n.flags & ui.DISABLED) != 0 { fail refuse(st, "disabled", "${role_name(n.role)} ${std.json.encode(n.name)} is disabled", n) }
     if st.scene.control(ui.Id { bits: n.id }).is_none() {
         if is_control(n.role) {
-            fail refuse("unreachable", "${role_name(n.role)} ${std.json.encode(n.name)} is scrolled out of view or covered", n)
+            fail refuse(st, "unreachable", "${role_name(n.role)} ${std.json.encode(n.name)} is scrolled out of view or covered", n)
         }
-        fail refuse("not_actionable", "${role_name(n.role)} ${std.json.encode(n.name)} takes no input", n)
+        fail refuse(st, "not_actionable", "${role_name(n.role)} ${std.json.encode(n.name)} takes no input", n)
     }
     n
 }
@@ -344,7 +350,7 @@ priv fn type_text<S, Msg: std.Clone + std.Storable>(
     if !s.is_empty() {
         let n = control(st, s)?
         if n.role != ui.engine.Role.TextField.raw() {
-            fail refuse("not_editable", "${role_name(n.role)} ${std.json.encode(n.name)} is not a text field", n)
+            fail refuse(st, "not_editable", "${role_name(n.role)} ${std.json.encode(n.name)} is not a text field", n)
         }
     }
     focus_for(mut st, mut state, s, draw, on)?
@@ -393,15 +399,26 @@ priv fn scroll<S, Msg: std.Clone + std.Storable>(
     if s.is_empty() { fail bad("a selector is required") }
     let n = st.nodes[resolve(st, s)?].clone()
     let .Some(r) = st.scene.rect_of(ui.Id { bits: n.id }) else {
-        fail refuse("not_actionable", "${role_name(n.role)} ${std.json.encode(n.name)} is not on screen", n)
+        fail refuse(st, "not_actionable", "${role_name(n.role)} ${std.json.encode(n.name)} is not on screen", n)
     }
     let before = info(n, st.scene.focused().bits)
-    st.scene.input_with(mut state, .Wheel { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0, dy: dy.to_f32() }, draw, on)
+    st.scene.input_with(mut state, .Wheel { x: r.x + r.w / 2.0, y: r.y + r.h / 2.0, dy: std.num.clamp(dy, -MAX_SCROLL, MAX_SCROLL).to_f32() }, draw, on)
     settle(mut st, state, draw)
     before
 }
 
+/// The first timer after `now_ns`, leaving out those already due.
+priv fn next_timer_after<Msg>(st: Stage<Msg>, now_ns: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    for t in st.scene.later {
+        if t.due_ns > now_ns && (best is .None || (best is .Some(b) && t.due_ns < b)) { best = .Some(t.due_ns) }
+    }
+    best
+}
+
 /// Moves the virtual clock, stopping at each timer on the way so timers that set timers fire in order.
+/// A timer that keeps setting itself with no delay would hold the clock still forever, so after
+/// `MAX_ROUNDS` it moves on without waiting for it.
 priv fn advance<S, Msg: std.Clone + std.Storable>(
     mut st: Stage<Msg>, mut state: S, ms: u64,
     draw: |S, mut ui.View<Msg>| -> () from { draw },
@@ -410,10 +427,21 @@ priv fn advance<S, Msg: std.Clone + std.Storable>(
     require_running(st)?
     if ms > MAX_ADVANCE_MS { fail bad("ms must be at most $MAX_ADVANCE_MS") }
     let until = st.scene.now_ns + ms * 1_000_000
+    let rounds: u64 = 0
     while !st.scene.quit {
+        let before = st.scene.now_ns
         let due = st.scene.next_deadline_ns() ?? until
-        let now = std.num.max(std.num.min(due, until), st.scene.now_ns)
+        let now = std.num.max(std.num.min(due, until), before)
         let last = due > until || (due == until && st.scene.next_deadline_ns().is_none())
+        if now > before {
+            rounds = 0
+        } else if rounds < MAX_ROUNDS {
+            rounds += 1
+        } else if before >= until {
+            break
+        } else {
+            now = std.num.min(std.num.min(before + NUDGE_NS, until), next_timer_after(st, before) ?? until)
+        }
         st.scene.input_with(mut state, .Tick { now_ns: now }, draw, on)
         settle(mut st, state, draw)
         if last { break }
@@ -457,7 +485,7 @@ priv fn expect<Msg>(st: Stage<Msg>, s: Selector, count: Option<u64>, absent: boo
         check_flag(mut wrong, "disabled", want.disabled, (n.flags & ui.DISABLED) != 0)
         check_flag(mut wrong, "focused", want.focused, n.id == focus)
         if wrong.len() == 0 { return 1 }
-        fail refuse("expect_failed", "${role_name(n.role)} ${std.json.encode(n.name)}: ${std.text.join(wrong, "; ")}", n)
+        fail refuse(st, "expect_failed", "${role_name(n.role)} ${std.json.encode(n.name)}: ${std.text.join(wrong, "; ")}", n)
     }
     let hits = all_matches(st, s)?
     let n = hits.len()

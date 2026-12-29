@@ -102,17 +102,17 @@ jobs:
           path: ${{ steps.name.outputs.name }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
           if-no-files-found: error
 
-  publish:
-    name: Checksums and release
+  checksums:
+    name: Checksums
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          # Not the SHA256SUMS of an earlier attempt.
+          pattern: stagehand-*
           merge-multiple: true
       - name: Write SHA256SUMS.txt
         working-directory: dist
@@ -125,10 +125,34 @@ jobs:
         with:
           name: SHA256SUMS
           path: dist/SHA256SUMS.txt
-      - name: Create the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+          overwrite: true
+
+  # The only job that can write to the repository, and it runs for tags alone.
+  publish:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: checksums
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          files: dist/*
-          fail_on_unmatched_files: true
-          generate_release_notes: true
+          path: dist
+          merge-multiple: true
+      - name: Verify the archives
+        working-directory: dist
+        run: sha256sum --strict -c SHA256SUMS.txt
+      # A second attempt finds the release of the first, maybe still a draft, and completes it.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+          fi

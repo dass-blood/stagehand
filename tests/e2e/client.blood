@@ -34,7 +34,8 @@ priv fn Stage.leave_stale(s: Stage) needs { std.sys.Fs, std.sys.Net, std.sys.Uni
 }
 
 /// Connects to the session as `docs/protocol.md` describes, sends `text`, and returns `count` reply
-/// lines, or fewer if the session hangs up. `token` replaces the session's own.
+/// lines, or fewer if the session hangs up. Says that nothing more will come after `text`. `token`
+/// replaces the session's own.
 priv fn Stage.converse(s: Stage, text: str, count: u64, token: Option<str>) -> Vec<str>
     needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { std.sys.IoError, Failed } {
     let hello = ""
@@ -50,6 +51,8 @@ priv fn Stage.converse(s: Stage, text: str, count: u64, token: Option<str>) -> V
     }
     defer std.sys.Net.close_quiet(move sock)
     std.sys.Net.send(sock, "$hello$text")?
+    // Fails if the session has hung up already, which the read below finds out as well.
+    let _ = try std.sys.Net.shutdown_write(sock)
     let got = std.bytes.Bytes.new()
     let lines: Vec<str> = []
     while lines.len() < count {
@@ -59,6 +62,20 @@ priv fn Stage.converse(s: Stage, text: str, count: u64, token: Option<str>) -> V
         lines = std.text.from_utf8_lossy(got).lines()
     }
     lines
+}
+
+/// Whether the session hangs up on a client that sends its token too slowly, a byte at a time.
+priv fn Stage.is_cut_off(s: Stage) -> bool
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+    let note = std.text.from_utf8_lossy(std.sys.Fs.read(s.endpoint())?)
+    let port = std.num.parse_u64(note.split(" ")[0]) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+    let sock = std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), .None)?
+    defer std.sys.Net.close_quiet(move sock)
+    for _i in 0..12u64 {
+        std.sys.Net.send(sock, "0") catch { std.sys.IoError { .. } => return true }
+        std.time.sleep(std.time.millis(250))
+    }
+    false
 }
 
 priv fn io<T>(move r: Result<T, std.sys.IoError>) -> T fails { Failed } {
@@ -87,7 +104,8 @@ priv fn endpoint_tests(mut r: Report, tcp: bool)
     r.test("$kind: the socket speaks the line protocol") { plain => try {
         let s = if tcp { plain.over_tcp() } else { plain.clone() }
         s.ok(["launch", s.program("fake_app"), "--arg", "tree"])?
-        let replies = s.converse("$TREE_STEP\nnonsense\n$TREE_STEP\n", 3, .None) catch {
+        // An empty line gets no answer, and the last request needs no newline.
+        let replies = s.converse("$TREE_STEP\n\r\nnonsense\n$TREE_STEP", 3, .None) catch {
             std.sys.IoError { kind, path } => fail Failed { why: "$path: ${kind.message()}" }
             e => fail e
         }
@@ -95,6 +113,14 @@ priv fn endpoint_tests(mut r: Report, tcp: bool)
         same(at(parsed(replies[0])?, ["ok"])?.encode(), "true")?
         same(at(parsed(replies[1])?, ["ok"])?.encode(), "false")?
         same(at(parsed(replies[2])?, ["ok"])?.encode(), "true")?
+    } }?
+
+    r.test("$kind: a long crash report arrives whole") { plain => try {
+        let s = if tcp { plain.over_tcp() } else { plain.clone() }
+        s.ok(["launch", s.program("fake_app"), "--arg", "rant"])?
+        let out = s.refused(3, ["tree"])?
+        has(out, "exited with status 7")?
+        has(out, "| 19 xxx")?
     } }?
 }
 
@@ -132,6 +158,13 @@ fn client_tests(mut r: Report, root: str)
         has(s.run_fake(3, "silent", ["--timeout", "0.5"])?, "stagehand.serve")?
         let out = s.refused(3, ["launch", s.program("fake_app"), "--arg", "hello", "--timeout", "5"])?
         has(out, "stagehand.serve")?
+    } }?
+
+    r.test("client: a launch that fails leaves no recording behind") { s => try {
+        s.refused(3, ["launch", s.program("fake_app"), "--arg", "protocol-2", "--record", "new.json"])?
+        check((try s.read("new.json")).is_err(), "there is a recording")?
+        s.ok(["launch", s.program("fake_app"), "--arg", "tree", "--record", "new.json"])?
+        has(s.read("new.json")?, "\"steps\": []")?
     } }?
 
     r.test("client: a newer protocol is refused") { s => try {
@@ -183,6 +216,13 @@ fn client_tests(mut r: Report, root: str)
             }
             check(replies.is_empty(), "token '$token' got an answer")?
         }
+        s.ok(["tree"])?
+    } }?
+
+    r.test("tcp: a token sent bit by bit does not hold the session") { plain => try {
+        let s = plain.over_tcp()
+        s.ok(["launch", s.program("fake_app"), "--arg", "tree"])?
+        check(io(try s.is_cut_off())?, "the connection was still open after three seconds")?
         s.ok(["tree"])?
     } }?
 }

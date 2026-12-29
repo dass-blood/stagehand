@@ -6,11 +6,11 @@ One JSON object per line in each direction, UTF-8, over the app's stdin and stdo
 {"event":"ready","protocol":1}
 ```
 
-After that it prints one reply per request, in order. It exits with status 0 after `quit` or at the end of its input. Blank lines are ignored.
+After that it prints one reply per request, in order. It exits with status 0 after `quit` or at the end of its input. Blank lines are ignored, and the last line may lack its newline.
 
-A session started with `stagehand launch` accepts the same requests on a Unix socket, without the greeting: `$STAGEHAND_DIR/NAME.sock`, or `$XDG_RUNTIME_DIR/stagehand/NAME.sock`, or `/tmp/stagehand-UID/NAME.sock` (`/var/run/stagehand/NAME.sock` for root). It takes one client at a time. There, `quit` also ends the session.
+A session started with `stagehand launch` accepts the same requests on a Unix socket, without the greeting: `$STAGEHAND_DIR/NAME.sock`, or `$XDG_RUNTIME_DIR/stagehand/NAME.sock`, or `stagehand-UID/NAME.sock` in the temporary directory, which is `$TMPDIR` or `/tmp` (`/var/run/stagehand/NAME.sock` for root). Replies have no `seq` there. It takes one client at a time. A `quit` also ends the session.
 
-On Windows a session listens on `127.0.0.1` instead, on a port the system picks. `%LOCALAPPDATA%\stagehand\NAME.port` (or `$STAGEHAND_DIR\NAME.port`) holds one line, `PORT TOKEN`. Connect to the port and send the token as the first line, then requests as above. A wrong token, or none within a second, gets the connection closed with no answer. The file is what keeps other users out, so it is only as private as its directory. Setting `STAGEHAND_TCP=1` makes the client do the same on Linux and macOS, which is how that code is tested there.
+On Windows a session listens on `127.0.0.1` instead, on a port the system picks. `%LOCALAPPDATA%\stagehand\NAME.port` (or `$STAGEHAND_DIR\NAME.port`) holds one line, `PORT TOKEN`. Connect to the port and send the token as the first line, then requests as above. A wrong token, or no whole one within a second, gets the connection closed with no answer. The file is what keeps other users out, so it is only as private as its directory. Setting `STAGEHAND_TCP=1` makes the client do the same on Linux and macOS, which is how that code is tested there.
 
 ## Requests
 
@@ -24,7 +24,7 @@ Every request has an `op`. Over stdio it may have a `seq` number, which the repl
 | `key` | `chord`, selector (optional) | focuses the control, then presses the key |
 | `scroll` | `dy`, selector | turns the wheel over the node by `dy` points; positive reveals what is below |
 | `expect` | selector, checks | see below |
-| `advance` | `ms` | moves the clock, firing timers in order |
+| `advance` | `ms` | moves the clock by up to 86400000 ms, firing timers in order |
 | `quit` | | ends the process |
 
 Each action runs frames until the app settles, so the next request sees the result.
@@ -37,7 +37,7 @@ Each action runs frames until the app settles, so the next request sees the resu
 | `name` | the whole accessible name |
 | `name_contains` | part of the name |
 | `path` | view keys joined by `/`; `#N` is the row declared with index `N` |
-| `id` | 16 hex digits from a tree |
+| `id` | 16 lowercase hex digits from a tree |
 | `index` | the Nth match of the other keys, from 0 |
 
 All given keys must hold. `id` and `path` exclude each other. Everything except `expect` needs exactly one match.
@@ -55,7 +55,7 @@ All given keys must hold. `id` and `path` exclude each other. Everything except 
 
 ### Chords
 
-Modifiers `cmd`, `shift`, `opt` (or `alt`) and `ctrl`, then a key, joined by `+`. Keys are a single character, `tab`, `enter`, `escape`, `backspace`, `space`, `insert`, `delete`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `plus`, or `f1` to `f12`. `cmd` is `pkg/ui`'s primary modifier, which is Ctrl on a Linux or Windows keyboard.
+Modifiers `cmd`, `shift`, `opt` (or `alt`) and `ctrl`, then a key, joined by `+`. Keys are a single character, `tab`, `enter`, `escape` (or `esc`), `backspace`, `space`, `insert`, `delete`, `home`, `end`, `pageup`, `pagedown`, `left`, `right`, `up`, `down`, `plus`, or `f1` to `f12`. `cmd` is `pkg/ui`'s primary modifier, which is Ctrl on a Linux or Windows keyboard.
 
 ## Replies
 
@@ -81,8 +81,8 @@ A node has `id`, `role` and `name`. It has `value` if it is a text field or has 
 
 | `code` | Meaning |
 |---|---|
-| `bad_request` | not JSON, an unknown op, key or role, or keys that contradict each other |
-| `no_match` | nothing matched, or `index` was out of range; `candidates` are the nearest nodes |
+| `bad_request` | not JSON, an unknown op, key or role, a value that cannot be read, or keys that contradict each other |
+| `no_match` | nothing matched, and `candidates` are the nearest nodes; or `index` was out of range, and they are the nodes that did match |
 | `ambiguous` | several matched; `candidates` lists them in `index` order, with a named sibling in `near` |
 | `disabled` | the control is disabled |
 | `unreachable` | the control is scrolled out of view or covered |

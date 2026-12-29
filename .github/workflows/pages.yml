@@ -1,8 +1,11 @@
 name: Documentation
+# The site is built from these alone. assets/ is its public directory.
 on:
   push:
     branches: [main]
+    paths: [site/**, assets/**, .github/workflows/pages.yml]
   pull_request:
+    paths: [site/**, assets/**, .github/workflows/pages.yml]
   workflow_dispatch:
 permissions:
   contents: read
