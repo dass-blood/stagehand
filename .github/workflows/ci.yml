@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   # release.yml runs all of this before it builds anything.
   workflow_call:
 
@@ -19,31 +20,18 @@ env:
   BLOOD_VERSION: "0.0.25"
 
 jobs:
-  lint:
-    name: Check and lint
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-blood
-        with:
-          version: ${{ env.BLOOD_VERSION }}
-      - run: blood check
-      - run: blood lint
-
   test:
     name: Test ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
+        # Every system Blood has a release for.
         include:
-          - { target: linux-x64, os: ubuntu-24.04 }
+          - { target: linux-x86_64, os: ubuntu-latest }
           - { target: linux-arm64, os: ubuntu-24.04-arm }
-          - { target: macos-arm64, os: macos-15 }
-          # Blood calls this target experimental.
-          - { target: windows-x64, os: windows-2022 }
+          - { target: macos-arm64, os: macos-latest }
+          # Blood calls this one experimental.
+          - { target: windows-x86_64, os: windows-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -53,10 +41,14 @@ jobs:
       - uses: ./.github/actions/setup-blood
         with:
           version: ${{ env.BLOOD_VERSION }}
+      # From the root these cover the library, the client, the examples and the tests.
       - run: blood check
-      # Builds the client, the examples and fake_app, then runs blood test and the end-to-end tests.
+      - run: blood lint
+      - run: blood test
+      # What tests/run.sh calls. It is a Blood program, so Windows needs no shell for it. It builds the
+      # client, counter, checklist and fake_app, then drives them.
       # pkg/ui builds headless here: the Linux images have none of its optional Wayland and font packages.
-      - name: Build and test
+      - name: Build and run the end-to-end tests
         run: blood run stagehand.e2e.main
 
   # Blood only cross-compiles to these two, and no job here can run the tests on them. This shows that

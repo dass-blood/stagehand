@@ -32,7 +32,8 @@ jobs:
           - { target: linux-arm64, archive: linux-arm64, os: ubuntu-24.04-arm, native: true }
           - { target: macos-arm64, archive: macos-arm64, os: macos-15, native: true }
           - { target: windows-x64, archive: windows-x86_64, os: windows-2022, native: true, exe: .exe }
-          # Cross-compiled, and so published without the tests having run on them.
+          # Blood has no release that runs on these two, but it cross-compiles to them. They are
+          # published without the tests having run on them.
           - { target: macos-x64, archive: macos-x86_64, os: macos-15, native: false }
           - { target: windows-arm64, archive: windows-arm64, os: windows-2022, native: false, exe: .exe }
     runs-on: ${{ matrix.os }}
@@ -57,6 +58,19 @@ jobs:
         if: matrix.native
         run: blood run stagehand.e2e.main -- --no-build
 
+      # Tests above ran this same binary. This is about what it says it is.
+      - name: Check --help and --version
+        if: matrix.native
+        shell: bash
+        run: |
+          build/stagehand${{ matrix.exe }} --help
+          version=$(build/stagehand${{ matrix.exe }} --version | tr -d '\r')
+          echo "$version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$version" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::$GITHUB_REF_NAME does not match version $version"
+            exit 1
+          fi
+
       - name: Name the archive
         id: name
         shell: bash
@@ -69,16 +83,18 @@ jobs:
           NAME: ${{ steps.name.outputs.name }}
           COPYFILE_DISABLE: 1
         run: |
-          mkdir "$NAME"
+          mkdir -p "$NAME/docs"
           cp build/stagehand README.md LICENSE "$NAME"
+          cp docs/protocol.md "$NAME/docs"
           tar czf "$NAME.tar.gz" "$NAME"
       - name: Pack
         if: runner.os == 'Windows'
         env:
           NAME: ${{ steps.name.outputs.name }}
         run: |
-          New-Item -ItemType Directory $env:NAME | Out-Null
+          New-Item -ItemType Directory "$env:NAME\docs" | Out-Null
           Copy-Item build\stagehand.exe, README.md, LICENSE $env:NAME
+          Copy-Item docs\protocol.md "$env:NAME\docs"
           Compress-Archive $env:NAME "$env:NAME.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -111,8 +127,8 @@ jobs:
           path: dist/SHA256SUMS.txt
       - name: Create the release
         if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: dist
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes -- *
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
