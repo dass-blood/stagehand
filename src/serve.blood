@@ -8,7 +8,7 @@ pub fn requested() -> bool needs { std.sys.Env } {
 }
 
 /// Runs `draw` and `on` without a window and answers requests on stdin until `quit` or end of
-/// input. Takes the same callbacks as `ui.run`. Returns the exit status: 0, or 1 if stdio failed.
+/// input. A last line without a newline still counts. Takes the same callbacks as `ui.run`. Returns the exit status: 0, or 1 if stdio failed.
 ///
 /// Stdout belongs to the protocol while this runs; the app should log to stderr.
 pub fn serve<S, Msg: std.Clone + std.Storable>(
@@ -25,11 +25,17 @@ pub fn serve<S, Msg: std.Clone + std.Storable>(
         let line = std.bytes.Bytes.new()
         loop {
             input.clear()
-            if std.sys.Stdio.read_in(mut input)? == 0 { return 0 }
+            if std.sys.Stdio.read_in(mut input)? == 0 {
+                if !is_blank(line.view_of()) {
+                    let (reply, _) = st.handle(mut state, line.view_of(), draw, on)
+                    write_line(reply)?
+                }
+                return 0
+            }
             for i in 0..input.len() {
                 let b = input.view_of()[i]
                 if b != '\n' { line.push_byte(b); continue }
-                if line.len() > 0 {
+                if !is_blank(line.view_of()) {
                     let (reply, done) = st.handle(mut state, line.view_of(), draw, on)
                     write_line(reply)?
                     if done { return 0 }
@@ -54,6 +60,12 @@ pub fn serve_app<S, Msg: std.Clone + std.Storable>(
         on(mut s, move msg, mut cmds)
         move cmds
     })
+}
+
+/// Whether `line` has nothing in it but white space, such as the `\r` of an empty line from Windows.
+priv fn is_blank(line: [u8]) -> bool {
+    for b in line { if b != ' ' && b != '\t' && b != '\r' { return false } }
+    true
 }
 
 priv fn write_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
