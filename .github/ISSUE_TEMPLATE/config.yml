@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://dass-blood.github.io/stagehand/
+    about: Guides and the protocol reference.
+  - name: Security problem
+    url: https://github.com/dass-blood/stagehand/security/policy
+    about: How to report it without making it public.
+  - name: Blood or pkg/ui bug
+    url: https://github.com/anomalyco/blood/issues
+    about: For problems that also happen without stagehand.

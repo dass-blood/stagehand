@@ -1,0 +1,55 @@
+name: Bug report
+description: Something fails, hangs or gives the wrong answer.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      description: The commands or the scenario file. If you can, use one of the apps in examples/, or show the part of your draw code that matters.
+      placeholder: |
+        stagehand launch ./counter
+        stagehand click --role button --name "Add one"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The whole error with its candidates. "stagehand tree --ids" from just before helps too.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: stagehand version
+      description: From "stagehand --version", or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: blood
+    attributes:
+      label: Blood version
+      description: From "blood --version".
+      placeholder: 0.0.25
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Linux x86-64
+        - Linux arm64
+        - macOS arm64
+        - macOS x86-64
+        - Windows x86-64
+        - Windows arm64
+    validations:
+      required: true

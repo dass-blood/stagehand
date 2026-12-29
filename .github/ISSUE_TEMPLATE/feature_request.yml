@@ -1,0 +1,31 @@
+name: Feature request
+description: A control, selector, check or command that is missing.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to test
+      description: The app or control, and where stagehand gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+      description: If you have a command, a scenario step or a protocol request in mind, write it as you would use it.
+      placeholder: |
+        stagehand expect --role switch --name "Dark mode" --checked
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do now
+  - type: checkboxes
+    id: limits
+    attributes:
+      label: Before you send it
+      options:
+        - label: I have read ["What it does not do"](https://github.com/dass-blood/stagehand#what-it-does-not-do) in the README.
+          required: true
