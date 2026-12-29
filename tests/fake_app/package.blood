@@ -1,0 +1,6 @@
+Package {
+    name: "stagehand.fake_app"
+    version: "0.1.0"
+    entry: "stagehand.fake_app.main"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+}

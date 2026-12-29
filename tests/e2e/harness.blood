@@ -1,0 +1,180 @@
+/// What the end-to-end tests share: a private directory per test, the command line run as a user would
+/// run it, and checks that say what they saw.
+namespace stagehand.e2e
+
+const MINUTE_NS: u64 = 60_000_000_000
+
+/// Why a test failed.
+struct Failed { why: str }
+
+fn exe(name: str) -> str { if std.os.target() is .Windows { "$name.exe" } else { name.clone() } }
+
+/// One test's surroundings. Sessions live in a directory of its own, and there is no display to fall
+/// back on.
+struct Stage {
+    /// Where the built programs are.
+    bin: str
+    dir: str
+    run_dir: str
+    /// Run sessions over TCP where they would use a Unix socket.
+    tcp: bool = false
+}
+
+fn Stage.program(s: Stage, name: str) -> str { std.path.join(s.bin, exe(name)) }
+
+fn Stage.path(s: Stage, name: str) -> str { std.path.join(s.dir, name) }
+
+fn Stage.over_tcp(s: Stage) -> Stage { Stage { tcp: true, ..s.clone() } }
+
+/// Whether sessions are TCP ports here.
+fn Stage.has_ports(s: Stage) -> bool { s.tcp || std.os.target() is .Windows }
+
+priv fn Stage.command(s: Stage, args: [str]) -> std.sys.Command needs { std.sys.Env } {
+    let env: Vec<str> = ["STAGEHAND_DIR=${s.run_dir}", "STAGEHAND_TCP=${if s.tcp { "1" } else { "0" }}"]
+    for (key, value) in std.sys.Env.vars() {
+        if key.is_empty() || key.starts_with("=") || key.starts_with("STAGEHAND") { continue }
+        if key == "DISPLAY" || key == "WAYLAND_DISPLAY" || key == "WAYLAND_SOCKET" { continue }
+        env.push("$key=$value")
+    }
+    std.sys.Command {
+        args: args.to_vec(), cwd: s.dir.clone(), env: .Some(env), timeout_ns: MINUTE_NS
+        ..std.sys.command(s.program("stagehand"))
+    }
+}
+
+/// Runs the client.
+fn Stage.cli(s: Stage, args: [str]) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    std.sys.Process.run_status(s.command(args)) catch {
+        std.sys.IoError { kind, path } => fail Failed { why: "stagehand ${shown(args)}: $path: ${kind.message()}" }
+    }
+}
+
+/// Runs `count` clients with the same arguments side by side and waits for all of them to succeed.
+fn Stage.at_once(s: Stage, count: u64, args: [str]) needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    if count == 0 { return }
+    let child = std.sys.spawn_io(s.command(args), std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true
+    }) catch { e => fail Failed { why: "$e" } }
+    let rest = try s.at_once(count - 1, args)
+    let status = std.sys.IoChild.wait(move child) catch { e => fail Failed { why: "$e" } }
+    check(status is .Code { code: 0 }, "stagehand ${shown(args)}: $status")?
+    rest?
+}
+
+/// Runs the client, which has to exit with `status`, and returns all it printed.
+fn Stage.refused(s: Stage, status: u8, args: [str]) -> str needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    let done = s.cli(args)?
+    let out = "${done.stdout}${done.stderr}"
+    if done.status is .Code { code } && code == status { return out }
+    fail Failed { why: "stagehand ${shown(args)}: wanted status $status, got ${done.status}\n$out" }
+}
+
+/// Runs the client, which has to succeed, and returns its stdout.
+fn Stage.ok(s: Stage, args: [str]) -> str needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    let done = s.cli(args)?
+    if done.status is .Code { code: 0 } { return done.stdout }
+    fail Failed { why: "stagehand ${shown(args)}: ${done.status}\n${done.stdout}${done.stderr}" }
+}
+
+fn Stage.write(s: Stage, name: str, text: str) -> str needs { std.sys.Fs } fails { Failed } {
+    let path = s.path(name)
+    std.sys.write_text(path, text) catch { e => fail Failed { why: "$e" } }
+    path
+}
+
+fn Stage.read(s: Stage, name: str) -> str needs { std.sys.Fs } fails { Failed } {
+    std.sys.Fs.read_text(s.path(name)) catch {
+        std.sys.IoError { kind, .. } => fail Failed { why: "$name: ${kind.message()}" }
+        std.Malformed { .. } => fail Failed { why: "$name is not UTF-8" }
+    }
+}
+
+/// Writes a scenario with these steps, given as JSON, and returns its path.
+fn Stage.scenario(s: Stage, steps: str) -> str needs { std.sys.Fs } fails { Failed } {
+    s.write("scenario.json", "{\"stagehand\": 1, \"steps\": [$steps]}")?
+}
+
+// --- checks ----------------------------------------------------------------------------------
+
+priv fn shown(args: [str]) -> str { std.text.join(args.to_vec(), " ") }
+
+fn check(ok: bool, why: str) fails { Failed } { if !ok { fail Failed { why: why.clone() } } }
+
+fn has(text: str, part: str) fails { Failed } {
+    check(text.contains(part), "wanted ${std.json.encode(part)} in:\n$text")?
+}
+
+fn lacks(text: str, part: str) fails { Failed } {
+    check(!text.contains(part), "did not want ${std.json.encode(part)} in:\n$text")?
+}
+
+fn same(got: str, want: str) fails { Failed } { check(got == want, "wanted:\n$want\ngot:\n$got")? }
+
+fn parsed(text: str) -> std.json.Value fails { Failed } {
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Failed { why: "not JSON:\n$text" } }
+}
+
+/// What is under `keys` in `v`, one inside the other.
+fn at(v: std.json.Value, keys: [str]) -> std.json.Value fails { Failed } {
+    let here = v.clone()
+    for key in keys {
+        let .Some(next) = here.get_view(key) else { fail Failed { why: "no '$key' in ${here.encode()}" } }
+        here = next.to_owned()
+    }
+    here
+}
+
+fn items_of(v: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if v is .List { items } { for i in 0..items.len() { out.push(items[i].clone()) } }
+    out
+}
+
+/// The id of the first node called `name`, looking depth first.
+fn id_of(nodes: std.json.Value, name: str) -> Option<str> {
+    for node in items_of(nodes) {
+        if node.get_view("name") is .Some(n) && n.as_str() == .Some(name.clone()) {
+            return if node.get_view("id") is .Some(id) { id.as_str() } else { .None }
+        }
+        if node.get_view("children") is .Some(below) && id_of(below, name) is .Some(id) { return .Some(id) }
+    }
+    .None
+}
+
+// --- the report ------------------------------------------------------------------------------
+
+struct Report {
+    bin: str
+    /// Only tests with this in their name run.
+    only: str
+    ran: u64 = 0
+    failed: Vec<str> = []
+}
+
+/// Runs one test and cleans up after it, even if it failed. Its sessions have to be called "default",
+/// "a" or "b" to be stopped here.
+fn Report.test<T>(mut r: Report, name: str, body: Stage -> Result<T, Failed>)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if !name.contains(r.only) { return }
+    // The path of a Unix socket has to be short, which the temp directory is not on a Mac.
+    let base = if std.os.target() is .Windows { std.sys.temp_dir() } else { "/tmp" }
+    let temp = std.r#test.TempDir.new_in(base, "sh")?
+    defer std.r#test.TempDir.close_quiet(move temp)
+    let s = Stage { bin: r.bin.clone(), dir: temp.path().clone(), run_dir: std.path.join(temp.path(), "run") }
+    let began = std.sys.Clock.now()
+    let went = body(s)
+    for stage in [s.clone(), s.over_tcp()] {
+        for session in ["default", "a", "b"] {
+            let left = std.path.join(s.run_dir, "$session${if stage.has_ports() { ".port" } else { ".sock" }}")
+            if std.sys.Fs.exists(left)? { let _ = try stage.cli(["stop", "-s", session.clone()]) }
+        }
+    }
+    r.ran += 1
+    let ms = (std.sys.Clock.now() - began) / 1_000_000
+    if went is .Err(e) {
+        r.failed.push(name.clone())
+        std.sys.Stdio.write_out("FAIL  $name (${ms} ms)\n      ${e.why.trim().replace("\n", "\n      ")}\n")?
+    } else {
+        std.sys.Stdio.write_out("ok    $name (${ms} ms)\n")?
+    }
+}

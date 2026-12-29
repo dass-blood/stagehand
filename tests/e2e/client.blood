@@ -1,0 +1,183 @@
+/// The client against `fake_app`, which misbehaves on request, and against its own socket.
+namespace stagehand.e2e
+
+const TREE_STEP: str = r#"{"op": "tree"}"#
+
+/// Runs a scenario of one `tree` step against `fake_app` in this mode.
+priv fn Stage.run_fake(s: Stage, status: u8, mode: str, more: [str]) -> str
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failed } {
+    let args: Vec<str> = ["run", s.program("fake_app"), s.scenario(TREE_STEP)?, "--arg", mode.clone()]
+    for a in more { args.push(a.clone()) }
+    s.refused(status, args)?
+}
+
+priv fn is_alive(pid: u64) -> bool needs { std.sys.Process } {
+    std.sys.Process.kill(pid, 0) catch { std.os.Errno { .. } => return false }
+    true
+}
+
+priv fn Stage.endpoint(s: Stage) -> str {
+    std.path.join(s.run_dir, if s.has_ports() { "default.port" } else { "default.sock" })
+}
+
+/// Leaves behind what a broker that was killed would: an endpoint nobody listens on.
+priv fn Stage.leave_stale(s: Stage) needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(s.run_dir, 448)?
+    if !s.has_ports() {
+        let sock = std.sys.Unix.listen(s.endpoint(), 1)?
+        std.sys.Net.close_quiet(move sock)
+        return
+    }
+    let sock = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move sock)
+    std.sys.write_text(s.endpoint(), "${std.sys.Net.local_port(sock)?} 00000000000000000000000000000000\n")?
+}
+
+/// Connects to the session as `docs/protocol.md` describes, sends `text`, and returns `count` reply
+/// lines, or fewer if the session hangs up. `token` replaces the session's own.
+priv fn Stage.converse(s: Stage, text: str, count: u64, token: Option<str>) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix } fails { std.sys.IoError, Failed } {
+    let hello = ""
+    let sock = if s.has_ports() {
+        let note = std.text.from_utf8_lossy(std.sys.Fs.read(s.endpoint())?)
+        let parts = note.trim().split(" ")
+        check(parts.len() == 2, "wanted a port and a token, got: $note")?
+        let port = std.num.parse_u64(parts[0]) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        hello = "${token ?? parts[1].clone()}\n"
+        std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), .None)?
+    } else {
+        std.sys.Unix.connect(s.endpoint())?
+    }
+    defer std.sys.Net.close_quiet(move sock)
+    std.sys.Net.send(sock, "$hello$text")?
+    let got = std.bytes.Bytes.new()
+    let lines: Vec<str> = []
+    while lines.len() < count {
+        // A session that hangs up on unread input resets the connection.
+        let n = std.sys.Net.recv(sock, mut got) catch { std.sys.IoError { .. } => 0 }
+        if n == 0 { break }
+        lines = std.text.from_utf8_lossy(got).lines()
+    }
+    lines
+}
+
+priv fn io<T>(move r: Result<T, std.sys.IoError>) -> T fails { Failed } {
+    match move r {
+        .Ok(v) => move v
+        .Err(e) => fail Failed { why: "$e" }
+    }
+}
+
+/// These need an endpoint, so they run once for each kind this system has.
+priv fn endpoint_tests(mut r: Report, tcp: bool)
+    needs {
+        std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Unix
+    } fails { std.sys.IoError } {
+    let kind = if tcp { "tcp" } else { "client" }
+
+    r.test("$kind: what a dead broker left is replaced") { plain => try {
+        let s = if tcp { plain.over_tcp() } else { plain.clone() }
+        io(try s.leave_stale())?
+        has(s.refused(3, ["tree"])?, "no_session")?
+        s.ok(["launch", s.program("fake_app"), "--arg", "tree"])?
+        has(s.refused(3, ["launch", s.program("fake_app"), "--arg", "tree"])?, "already running")?
+        s.ok(["tree"])?
+    } }?
+
+    r.test("$kind: the socket speaks the line protocol") { plain => try {
+        let s = if tcp { plain.over_tcp() } else { plain.clone() }
+        s.ok(["launch", s.program("fake_app"), "--arg", "tree"])?
+        let replies = s.converse("$TREE_STEP\nnonsense\n$TREE_STEP\n", 3, .None) catch {
+            std.sys.IoError { kind, path } => fail Failed { why: "$path: ${kind.message()}" }
+            e => fail e
+        }
+        check(replies.len() == 3, "wanted 3 replies, got ${replies.len()}")?
+        same(at(parsed(replies[0])?, ["ok"])?.encode(), "true")?
+        same(at(parsed(replies[1])?, ["ok"])?.encode(), "false")?
+        same(at(parsed(replies[2])?, ["ok"])?.encode(), "true")?
+    } }?
+}
+
+fn client_tests(mut r: Report)
+    needs {
+        std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Unix
+    } fails { std.sys.IoError } {
+    r.test("client: a crash reports the status and stderr") { s => try {
+        let out = s.run_fake(3, "crash", [])?
+        has(out, "exited with status 7")?
+        has(out, "| index out of range")?
+        has(out, "FAIL   1  tree")?
+    } }?
+
+    r.test("client: a crash ends the session") { s => try {
+        s.ok(["launch", s.program("fake_app"), "--arg", "abort"])?
+        has(s.refused(3, ["tree"])?, "killed by SIGABRT")?
+        has(s.refused(3, ["tree"])?, "no_session")?
+    } }?
+
+    r.test("client: a hung app is killed") { s => try {
+        has(s.run_fake(3, "hang", ["--timeout", "0.5"])?, "did not answer tree within 0.5s")?
+        let written = s.read("pid")?
+        let pid = std.num.parse_u64(written) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        check(pid > 0, "the app wrote no pid")?
+        check(!is_alive(pid), "process $pid is still there")?
+    } }?
+
+    r.test("client: an app without the harness") { s => try {
+        has(s.run_fake(3, "silent", ["--timeout", "0.5"])?, "stagehand.serve")?
+        let out = s.refused(3, ["launch", s.program("fake_app"), "--arg", "hello", "--timeout", "5"])?
+        has(out, "stagehand.serve")?
+    } }?
+
+    r.test("client: a newer protocol is refused") { s => try {
+        has(s.refused(3, ["launch", s.program("fake_app"), "--arg", "protocol-2"])?, "speaks protocol 2")?
+    } }?
+
+    r.test("client: app output on stdout is not mistaken for a reply") { s => try {
+        let path = s.scenario("$TREE_STEP, $TREE_STEP")?
+        s.ok(["run", s.program("fake_app"), path, "--arg", "noisy"])?
+    } }?
+
+    r.test("client: a bad exit after quit fails the run") { s => try {
+        let out = s.run_fake(3, "bad-exit", [])?
+        has(out, "exited with status 1")?
+        has(out, "failed: 1 of 1 steps")?
+    } }?
+
+    r.test("client: arguments reach the app") { s => try {
+        s.ok(["launch", s.program("fake_app"), "--arg", "record-args", "--arg=--verbose", "--arg", "a b"])?
+        same(s.read("args")?, r#"["record-args","--verbose","a b"]"#)?
+    } }?
+
+    r.test("client: bad scenarios") { s => try {
+        let app = s.program("fake_app")
+        for text in [
+            "", "[]", "{}", r#"{"stagehand": 2, "steps": [{"op": "tree"}]}"#, r#"{"stagehand": 1, "steps": []}"#
+            r#"{"stagehand": 1, "steps": [{"op": "quit"}]}"#, r#"{"stagehand": 1, "steps": [{"op": []}]}"#
+            r#"{"stagehand": 1, "steps": [{"op": "tree"}], "extra": 1}"#
+        ] {
+            let path = s.write("bad.json", text)?
+            has(s.refused(2, ["run", app.clone(), path, "--arg", "must-not-start"])?, "bad_request")?
+        }
+        has(s.refused(2, ["run", app, "missing.json", "--arg", "must-not-start"])?, "cannot read")?
+        check((try s.read("started")).is_err(), "the app was started")?
+        has(s.refused(3, ["launch", "./missing"])?, "no such program")?
+    } }?
+
+    endpoint_tests(mut r, false)?
+    // On Windows the two above were over TCP already.
+    if !(std.os.target() is .Windows) { endpoint_tests(mut r, true)? }
+
+    r.test("tcp: a wrong token gets no answer") { plain => try {
+        let s = plain.over_tcp()
+        s.ok(["launch", s.program("fake_app"), "--arg", "tree"])?
+        for token in ["", "0123", "00000000000000000000000000000000", TREE_STEP] {
+            let replies = s.converse("$TREE_STEP\n", 1, .Some(token.clone())) catch {
+                std.sys.IoError { kind, path } => fail Failed { why: "$path: ${kind.message()}" }
+                e => fail e
+            }
+            check(replies.is_empty(), "token '$token' got an answer")?
+        }
+        s.ok(["tree"])?
+    } }?
+}

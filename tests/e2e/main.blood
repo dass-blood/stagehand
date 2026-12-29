@@ -1,0 +1,73 @@
+/// The whole test suite in one command, the same on every system: `blood run stagehand.e2e.main`, from
+/// the root of the repository.
+///
+/// It builds the client, the example apps and `fake_app`, runs `blood test`, then the end-to-end tests.
+namespace stagehand.e2e
+
+@derive(cli.Command)
+@cli.Command(name: "e2e", about: "Build everything and run every test.")
+struct Options {
+    @cli.Command(value_name: "TEXT", default: "", help: "Only run end-to-end tests with TEXT in their name")
+    only: str
+    @cli.Command(value_name: "DIR", default: "build", help: "Where the programs are built")
+    bin: str
+    @cli.Command(help: "Test the programs already in the build directory; skip blood test")
+    no_build: bool
+}
+
+const PROGRAMS: [(str, str); 4] = [
+    ("stagehand.cli.main", "stagehand"), ("stagehand.fake_app.main", "fake_app")
+    ("counter.main", "counter"), ("checklist.main", "checklist")
+]
+
+/// Runs `blood`, or whatever `BLOOD` names, showing its output. Only one at a time: a second build in
+/// the same tree cancels the first.
+priv fn blood(args: [str]) -> bool
+    needs { std.sys.Env, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let program = std.sys.Env.var_non_empty("BLOOD") ?? "blood"
+    std.sys.Stdio.write_out("$$ $program ${std.text.join(args.to_vec(), " ")}\n")?
+    let cmd = std.sys.Command { args: args.to_vec(), stdout: .Inherit, stderr: .Inherit, ..std.sys.command(program) }
+    std.sys.Process.run_status(cmd)?.status is .Code { code: 0 }
+}
+
+priv fn build_all(bin: str) -> bool
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(bin)?
+    for (entry, name) in PROGRAMS {
+        if !blood(["build", entry.clone(), "-o", std.path.join(bin, exe(name))])? { return false }
+    }
+    blood(["test"])?
+}
+
+priv fn run_all(o: Options) -> u8
+    needs {
+        std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Unix
+    } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("workspace.blood")? {
+        std.sys.Stdio.eprintln("e2e: run this from the root of the repository")
+        return 2
+    }
+    let root = std.path.resolve(".")?
+    if !o.no_build && !build_all(o.bin)? { return 1 }
+    let began = std.sys.Clock.now()
+    let r = Report { bin: std.path.resolve(o.bin)?, only: o.only.clone() }
+    counter_tests(mut r, root)?
+    checklist_tests(mut r, root)?
+    client_tests(mut r)?
+    let ms = (std.sys.Clock.now() - began) / 1_000_000
+    std.sys.Stdio.write_out("${r.ran - r.failed.len()} of ${r.ran} end-to-end tests passed in $ms ms\n")?
+    if r.ran > 0 && r.failed.is_empty() { 0 } else { 1 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        cli.run_as<Options>("e2e", "", { o =>
+            run_all(o) catch {
+                e => {
+                    std.sys.Stdio.eprintln("e2e: $e")
+                    1
+                }
+            }
+        })
+    }
+}

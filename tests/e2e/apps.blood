@@ -1,0 +1,187 @@
+/// The example apps, driven through the command line.
+namespace stagehand.e2e
+
+fn counter_tests(mut r: Report, root: str)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    r.test("counter: session journey") { s => try {
+        s.ok(["launch", s.program("counter")])?
+        s.ok(["expect", "--text", "Clicked 0 times"])?
+        s.ok(["click", "--role", "button", "--name", "Add one"])?
+        s.ok(["expect", "--text", "Clicked 1 times"])?
+        s.ok(["click", "--role", "button", "--name", "Reset"])?
+        s.ok(["expect", "--text", "Clicked 0 times"])?
+        s.ok(["stop"])?
+        has(s.refused(3, ["tree"])?, "no_session")?
+    } }?
+
+    r.test("counter: tree is nested and readable") { s => try {
+        s.ok(["launch", s.program("counter")])?
+        same(s.ok(["tree"])?, """
+            group
+              text "Clicked 0 times"
+              group
+                button "Add one"
+                button "Reset"
+
+            """)?
+        let nodes = at(parsed(s.ok(["tree", "--json"])?)?, ["tree"])?
+        s.ok(["click", "--id", id_of(nodes, "Add one") ?? "none"])?
+        s.ok(["click", "--path", "root/buttons/add"])?
+        s.ok(["expect", "--text", "Clicked 2 times"])?
+    } }?
+
+    r.test("counter: ids are the same in every run") { s => try {
+        s.ok(["launch", s.program("counter")])?
+        let first = s.ok(["tree", "--json"])?
+        s.ok(["stop"])?
+        s.ok(["launch", s.program("counter")])?
+        same(s.ok(["tree", "--json"])?, first)?
+        s.ok(["stop"])?
+    } }?
+
+    r.test("counter: a failed expect shows what is there") { s => try {
+        s.ok(["launch", s.program("counter")])?
+        let out = s.refused(1, ["expect", "--text", "Clicked 5 times"])?
+        has(out, "no node matches text=\"Clicked 5 times\"")?
+        has(out, "text \"Clicked 0 times\"")?
+    } }?
+
+    r.test("counter: text cannot be clicked") { s => try {
+        s.ok(["launch", s.program("counter")])?
+        has(s.refused(1, ["click", "--role", "text"])?, "not_actionable")?
+    } }?
+
+    r.test("counter: shipped scenario") { s => try {
+        let scenario = std.path.join(root, "examples/counter/scenario.json")
+        has(s.ok(["run", s.program("counter"), scenario])?, "passed: 8 of 8 steps")?
+    } }?
+
+    r.test("counter: two sessions do not share state") { s => try {
+        s.ok(["launch", s.program("counter"), "-s", "a"])?
+        s.ok(["launch", s.program("counter"), "-s", "b"])?
+        s.ok(["click", "-s", "a", "--name", "Add one"])?
+        s.ok(["expect", "-s", "a", "--text", "Clicked 1 times"])?
+        s.ok(["expect", "-s", "b", "--text", "Clicked 0 times"])?
+    } }?
+
+    r.test("counter: concurrent commands are all applied") { s => try {
+        s.ok(["launch", s.program("counter")])?
+        s.at_once(8, ["click", "--name", "Add one"])?
+        s.ok(["expect", "--text", "Clicked 8 times"])?
+    } }?
+}
+
+fn checklist_tests(mut r: Report, root: str)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    r.test("checklist: an ambiguous click is refused and changes nothing") { s => try {
+        s.ok(["launch", s.program("checklist")])?
+        let before = s.ok(["tree", "--json"])?
+        let out = s.refused(1, ["click", "--role", "button", "--name", "Remove"])?
+        has(out, "ambiguous: 3 nodes match role=\"button\" name=\"Remove\"")?
+        has(out, "[0] button \"Remove\" (near \"Buy milk\")")?
+        has(out, "[2] button \"Remove\" (near \"Call the bank\")")?
+        same(s.ok(["tree", "--json"])?, before)?
+
+        s.ok(["click", "--role", "button", "--name", "Remove", "--index", "1"])?
+        s.ok(["expect", "--name", "Water plants", "--absent"])?
+        s.ok(["expect", "--name", "Buy milk"])?
+        has(s.refused(1, ["click", "--name", "Remove", "--index", "2"])?, "out of range")?
+    } }?
+
+    r.test("checklist: no match lists the nearest") { s => try {
+        s.ok(["launch", s.program("checklist")])?
+        let out = s.refused(1, ["click", "--role", "button", "--name", "Remove all"])?
+        has(out, "no_match")?
+        has(out, "button \"Clear done\"")?
+        lacks(out, "switch")?
+    } }?
+
+    r.test("checklist: disabled button") { s => try {
+        s.ok(["launch", s.program("checklist")])?
+        s.ok(["expect", "--name", "Add", "--disabled"])?
+        has(s.refused(1, ["click", "--name", "Add"])?, "disabled")?
+        s.ok(["type", "Pay rent", "--role", "text_field"])?
+        s.ok(["expect", "--name", "Add", "--no-disabled"])?
+    } }?
+
+    r.test("checklist: typing") { s => try {
+        s.ok(["launch", s.program("checklist")])?
+        s.ok(["type", "Order \"crème\" 日本", "--role", "text_field"])?
+        s.ok(["expect", "--role", "text_field", "--value", "Order \"crème\" 日本", "--focused"])?
+        s.ok(["key", "backspace"])?
+        s.ok(["expect", "--role", "text_field", "--value", "Order \"crème\" 日"])?
+        s.ok(["type", "Milk", "--clear"])?
+        s.ok(["expect", "--role", "text_field", "--value", "Milk"])?
+        let out = s.refused(1, ["expect", "--role", "text_field", "--value", "Tea"])?
+        has(out, "value is \"Milk\", expected \"Tea\"")?
+    } }?
+
+    r.test("checklist: time only moves when asked") { s => try {
+        s.ok(["launch", s.program("checklist")])?
+        s.ok(["click", "--role", "switch", "--name", "Buy milk"])?
+        s.ok(["expect", "--name", "Buy milk", "--checked"])?
+        s.ok(["advance", "999"])?
+        s.ok(["expect", "--text", "Saving"])?
+        s.ok(["advance", "1"])?
+        s.ok(["expect", "--text", "Saved"])?
+    } }?
+
+    r.test("checklist: shipped scenario") { s => try {
+        let scenario = std.path.join(root, "examples/checklist/scenario.json")
+        has(s.ok(["run", s.program("checklist"), scenario])?, "passed: 17 of 17 steps")?
+    } }?
+
+    r.test("checklist: a recording replays") { s => try {
+        s.ok(["launch", s.program("checklist"), "--record", "session.json"])?
+        s.ok(["type", "Pay rent", "--role", "text_field"])?
+        s.ok(["tree"])?
+        // Failed commands are not recorded.
+        s.refused(1, ["click", "--name", "Remove"])?
+        s.ok(["click", "--role", "button", "--name", "Add"])?
+        s.ok(["expect", "--text", "1 of 4 done"])?
+        s.ok(["stop"])?
+        same(parsed(s.read("session.json")?)?.encode(), parsed(r#"{"stagehand": 1, "steps": [
+            {"op": "type", "text": "Pay rent", "role": "text_field"},
+            {"op": "click", "role": "button", "name": "Add"},
+            {"op": "expect", "text": "1 of 4 done"}
+        ]}"#)?.encode())?
+        has(s.ok(["run", s.program("checklist"), "session.json"])?, "passed: 3 of 3 steps")?
+        let again = s.refused(2, ["launch", s.program("checklist"), "--record", "session.json"])?
+        has(again, "already exists")?
+    } }?
+
+    r.test("checklist: a run stops at the first failure") { s => try {
+        let path = s.scenario(r#"
+            {"op": "expect", "text": "1 of 3 done"},
+            {"op": "click", "role": "button", "name": "Remove"},
+            {"op": "expect", "text": "never reached"}"#)?
+        let out = s.refused(1, ["run", s.program("checklist"), path.clone()])?
+        has(out, "FAIL   2  click role=\"button\" name=\"Remove\"")?
+        has(out, "(near \"Water plants\")")?
+        has(out, "failed: 1 of 3 steps")?
+
+        let report = parsed(s.refused(1, ["run", s.program("checklist"), path, "--json"])?)?
+        same(at(report, ["ok"])?.encode(), "false")?
+        same(at(report, ["passed"])?.encode(), "1")?
+        same(at(report, ["total"])?.encode(), "3")?
+        same(at(report, ["error", "code"])?.encode(), "\"ambiguous\"")?
+        check(items_of(at(report, ["error", "candidates"])?).len() == 3, "wanted 3 candidates")?
+        let steps = items_of(at(report, ["steps"])?)
+        check(steps.len() == 2, "wanted 2 steps, got ${steps.len()}")?
+        same(at(steps[0], ["ok"])?.encode(), "true")?
+        same(at(steps[1], ["ok"])?.encode(), "false")?
+    } }?
+
+    r.test("checklist: a misspelt step is a usage error") { s => try {
+        let path = s.scenario(r#"{"op": "click", "role": "button", "nmae": "Quit"}"#)?
+        has(s.refused(2, ["run", s.program("checklist"), path])?, "nmae")?
+    } }?
+
+    r.test("checklist: actions after quit are refused") { s => try {
+        s.ok(["launch", s.program("checklist")])?
+        has(s.ok(["click", "--name", "Quit"])?, "the app has quit")?
+        s.ok(["expect", "--quit"])?
+        has(s.refused(1, ["click", "--name", "Clear done"])?, "app_quit")?
+        s.ok(["stop"])?
+    } }?
+}

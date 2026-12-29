@@ -1,0 +1,109 @@
+/// An app for the tests to run the client against. Its first argument says how it misbehaves.
+namespace stagehand.fake_app
+
+/// The same number on every system the tests run on.
+const SIGABRT: i32 = 6
+const READY: str = r#"{"event":"ready","protocol":1}"#
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+priv fn hang() needs { std.sys.Clock } { std.time.sleep(std.time.seconds(60)) }
+
+/// Input arrives in pieces, so this keeps what follows the line it returns.
+struct Input { priv buf: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+/// The next line of stdin, or `.None` at its end.
+fn Input.next(mut i: Input) -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    while true {
+        let end = i.buf.len()
+        let at = std.bytes.find_byte(i.buf.view_of(), 0, end, '\n')
+        if at < end {
+            let line = std.text.from_utf8_lossy(i.buf.view_of()[0..at])
+            i.buf.consume(at + 1)
+            return .Some(line)
+        }
+        if std.sys.Stdio.read_in(mut i.buf)? == 0 { return .None }
+    }
+    .None
+}
+
+/// Says yes to every request until `quit`, printing `noise` before each reply and adding `more` to it.
+priv fn agree(noise: [str], more: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = Input {}
+    while input.next()? is .Some(line) {
+        let req = std.json.Value.parse(line) catch { std.json.Bad { .. } => .Null }
+        let seq = if req.get_view("seq") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+        for text in noise { say(text)? }
+        say("{\"seq\":$seq,\"ok\":true$more}")?
+        if req.get_view("op") is .Some(op) && op.as_str() == .Some("quit") { return }
+    }
+}
+
+priv fn play(mode: str) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let input = Input {}
+    match mode {
+        // Dies on the first request.
+        "crash" => {
+            say(READY)?
+            let _ = input.next()?
+            std.sys.Stdio.eprintln("index out of range")
+            return 7
+        }
+        "abort" => {
+            say(READY)?
+            let _ = input.next()?
+            std.sys.Process.kill(std.sys.Process.pid().to_u64(), SIGABRT) catch { std.os.Errno { .. } => return 1 }
+            hang()
+        }
+        "hang" => {
+            say(READY)?
+            std.sys.write_text("pid", "${std.sys.Process.pid()}")?
+            hang()
+        }
+        // Never heard of stagehand.
+        "silent" => hang()
+        "hello" => say("hi")?
+        "protocol-2" => {
+            say(r#"{"event":"ready","protocol":2}"#)?
+            hang()
+        }
+        "noisy" => {
+            say("starting")?
+            say(READY)?
+            agree([r#"{"ok": false}"#, "noise"], "")?
+        }
+        "bad-exit" => {
+            say(READY)?
+            agree([], "")?
+            return 1
+        }
+        "record-args" => {
+            let args = std.os.args()
+            std.sys.write_text("args", std.json.encode(args))?
+            say(READY)?
+            agree([], "")?
+        }
+        "tree" => {
+            say(READY)?
+            agree([], r#","tree":[]"#)?
+        }
+        "must-not-start" => std.sys.write_text("started", "")?
+        _ => {
+            std.sys.Stdio.eprintln("fake_app: no such mode: '$mode'")
+            return 2
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        play(std.sys.Env.arg(0) ?? "") catch {
+            e => {
+                std.sys.Stdio.eprintln("fake_app: $e")
+                1
+            }
+        }
+    }
+}

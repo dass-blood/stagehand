@@ -24,9 +24,18 @@ A selector has to match exactly one node. If it matches none or several, the com
 
 ## Status
 
-v0.1, built and tested against Blood 0.0.25 on Linux x86-64. Blood is pre-alpha and `pkg/ui` changes between releases. The library reads `ui.Scene` and its accessibility tree directly, so expect to need a matching stagehand version when you upgrade Blood.
+v0.1, built against Blood 0.0.25. Blood is pre-alpha and `pkg/ui` changes between releases. The library reads `ui.Scene` and its accessibility tree directly, so expect to need a matching stagehand version when you upgrade Blood.
 
-If the Wayland, X11 and font development packages are installed when you build, `pkg/ui` links them, and the binary then needs those shared libraries wherever it runs, headless or not.
+Where it stands on each system:
+
+| System | State |
+|---|---|
+| Linux x86-64 | developed here; the full test suite passes |
+| Linux arm64, macOS, Windows | everything compiles for these from Linux; not linked or run there yet |
+
+Blood itself calls both Windows targets experimental, and does not test macOS x86-64 or Windows arm64 beyond compiling for them.
+
+If the Wayland, X11 and font development packages are installed when you build on Linux, `pkg/ui` links them, and the binary then needs those shared libraries wherever it runs, headless or not.
 
 ## Install
 
@@ -39,7 +48,11 @@ blood build stagehand.cli.main -o stagehand
 install -Dm755 stagehand ~/.local/bin/stagehand
 ```
 
-It lives in its own package under `cli/` and uses only Blood's `std`, with no C code. Apps that depend on the library do not pull it in. I have only run it on Linux. Sessions use Unix sockets, so it will not work on Windows.
+On Windows, build with `-o stagehand.exe` and put that on your `PATH`. Blood needs the Visual Studio C++ build tools there.
+
+The client lives in its own package under `cli/` and uses only Blood's `std`, with no C code. Apps that depend on the library do not pull it in.
+
+Sessions use a Unix socket on Linux and macOS. Blood's `std` has none on Windows, so there the client uses a loopback TCP port, guarded by a random token in a file under your `%LOCALAPPDATA%`.
 
 ## Wire up an app
 
@@ -140,7 +153,15 @@ With Blood 0.0.25 on `PATH`:
 tests/run.sh
 ```
 
-It builds the client, runs the Blood tests of both packages, compiles both examples and drives them through the client, and checks the client against apps that crash, hang or answer nonsense. The last two are Python 3 scripts that run the built binary, so the tests need Python even though stagehand does not.
+That is short for this, which works on every system:
+
+```sh
+blood run stagehand.e2e.main
+```
+
+It builds the client and both examples, runs the unit tests with `blood test`, drives the examples through the client, and checks the client against [`tests/fake_app`](tests/fake_app/fake_app.blood), a small program that crashes, hangs or answers nonsense on request. Add `-- --only TEXT` to run the end-to-end tests with `TEXT` in their name.
+
+The tests are written in Blood like the rest of the repository. They need no Python or anything else beyond what Blood needs to build.
 
 ## License
 

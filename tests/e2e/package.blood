@@ -1,0 +1,6 @@
+Package {
+    name: "stagehand.e2e"
+    version: "0.1.0"
+    entry: "stagehand.e2e.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
+}
