@@ -10,6 +10,8 @@ After that it prints one reply per request, in order. It exits with status 0 aft
 
 A session started with `stagehand launch` accepts the same requests on a Unix socket, without the greeting: `$STAGEHAND_DIR/NAME.sock`, or `$XDG_RUNTIME_DIR/stagehand/NAME.sock`, or `/tmp/stagehand-UID/NAME.sock` (`/var/run/stagehand/NAME.sock` for root). It takes one client at a time. There, `quit` also ends the session.
 
+On Windows a session listens on `127.0.0.1` instead, on a port the system picks. `%LOCALAPPDATA%\stagehand\NAME.port` (or `$STAGEHAND_DIR\NAME.port`) holds one line, `PORT TOKEN`. Connect to the port and send the token as the first line, then requests as above. A wrong token, or none within a second, gets the connection closed with no answer. The file is what keeps other users out, so it is only as private as its directory. Setting `STAGEHAND_TCP=1` makes the client do the same on Linux and macOS, which is how that code is tested there.
+
 ## Requests
 
 Every request has an `op`. Over stdio it may have a `seq` number, which the reply repeats (0 if there was none). Unknown keys are an error.

@@ -21,18 +21,25 @@ linear struct App {
     priv tail: std.VecDeque<str> = std.VecDeque.new()
 }
 
+priv fn is_bare(name: str) -> bool {
+    let windows = std.os.target() is .Windows
+    !name.contains("/") && !(windows && (name.contains("\\") || name.contains(":")))
+}
+
 /// The program `name` stands for: a file here, or else the first match on `PATH`.
 priv fn find_program(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     let here = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(name)) catch { std.sys.IoError { .. } => return std.sys.which(name, .BinaryOnly) }
     if !(here.kind is .File) { return std.sys.which(name, .BinaryOnly) }
-    // Without a slash, spawning would look on PATH instead.
-    .Some(if name.contains("/") { name.clone() } else { "./$name" })
+    // Spawning looks a bare name up on PATH instead.
+    .Some(if is_bare(name) { "./$name" } else { name.clone() })
 }
 
 priv fn child_env() -> Vec<str> needs { std.sys.Env } {
     let out = ["STAGEHAND=1"]
     for (key, value) in std.sys.Env.vars() {
-        if key != "STAGEHAND" { out.push("$key=$value") }
+        // Windows keeps each drive's current directory under a name that starts with "=".
+        if key.is_empty() || key.starts_with("=") || key == "STAGEHAND" { continue }
+        out.push("$key=$value")
     }
     out
 }

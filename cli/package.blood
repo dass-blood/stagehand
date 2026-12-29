@@ -3,5 +3,5 @@ Package {
     version: "0.1.0"
     src: "src"
     entry: "stagehand.cli.main"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
 }
