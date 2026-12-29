@@ -147,6 +147,16 @@ priv fn send_line(mut b: Broker, client: std.os.Fd, text: str) -> Woke
     .Ready
 }
 
+/// Compares two byte slices in constant time with respect to their contents.
+priv fn ct_eq_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    let diff: u8 = 0
+    for i in 0..a.len() {
+        diff = diff | (a[i] ^ b[i])
+    }
+    diff == 0
+}
+
 /// Serves one client until it hangs up, goes quiet for too long, or ends the session.
 priv fn serve_client(mut b: Broker, client: std.os.Fd) -> Woke
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
@@ -160,7 +170,7 @@ priv fn serve_client(mut b: Broker, client: std.os.Fd) -> Woke
         if next is .None && !open { next = lines.rest() }
         if move next is .Some(line) {
             if !known {
-                known = std.crypto.ct_eq(line, std.bytes.of_str(b.token.clone() ?? ""))
+                known = ct_eq_bytes(line, std.bytes.of_str(b.token.clone() ?? ""))
                 if !known { return .Late }
                 continue
             }

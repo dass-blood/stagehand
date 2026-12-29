@@ -1,0 +1,51 @@
+# Accepted blood-scanner findings for stagehand's out-of-process UI driver
+# and Blood's bundled pkg/ui dependency requirements.
+
+[[suppress]]
+rule = "PROCESS_EXEC"
+path = "cli/src/app.blood"
+reason = "Core CLI functionality: spawns the target Blood pkg/ui app binary with user-provided arguments to drive it over stdio."
+owner = "Jacer Omri"
+expires = "2027-12-31"
+
+[[suppress]]
+rule = "PROCESS_EXEC"
+path = "cli/src/session.blood"
+reason = "Core CLI functionality: spawns the detached session broker and target app process for interactive stagehand sessions."
+owner = "Jacer Omri"
+expires = "2027-12-31"
+
+[[suppress]]
+rule = "PROCESS_EXEC"
+path = "tests/e2e/harness.blood"
+reason = "End-to-end test harness: spawns the built stagehand CLI and example apps to verify real IPC and replay behavior."
+owner = "Jacer Omri"
+expires = "2027-12-31"
+
+[[suppress]]
+rule = "PROCESS_EXEC"
+path = "tests/e2e/main.blood"
+reason = "End-to-end test runner: builds and invokes example apps and the stagehand CLI during tests."
+owner = "Jacer Omri"
+expires = "2027-12-31"
+
+[[suppress]]
+rule = "FFI_DEP"
+path = "package.blood"
+reason = "Blood's bundled pkg/ui (`ui`) requires allow_ffi and the blood_ui_live_relayout_cb callback in Blood 0.0.25."
+owner = "Jacer Omri"
+expires = "2027-12-31"
+
+[[suppress]]
+rule = "FFI_DEP"
+path = "examples/checklist/package.blood"
+reason = "Example app depending on Blood's bundled pkg/ui (`ui`, `ui.app`), which requires allow_ffi and relayout callback in Blood 0.0.25."
+owner = "Jacer Omri"
+expires = "2027-12-31"
+
+[[suppress]]
+rule = "FFI_DEP"
+path = "examples/counter/package.blood"
+reason = "Example app depending on Blood's bundled pkg/ui (`ui`), which requires allow_ffi and relayout callback in Blood 0.0.25."
+owner = "Jacer Omri"
+expires = "2027-12-31"
