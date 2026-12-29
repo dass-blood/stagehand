@@ -1,3 +1,11 @@
+![stagehand: replay UI tests without windows](assets/banner.png)
+
+[![CI](https://github.com/dass-blood/stagehand/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dass-blood/stagehand/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-dass--blood.github.io-7c5cbf)](https://dass-blood.github.io/stagehand/)
+[![Latest release](https://img.shields.io/github/v/release/dass-blood/stagehand?display_name=tag)](https://github.com/dass-blood/stagehand/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Blood 0.0.25](https://img.shields.io/badge/blood-0.0.25-b3202a)](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
+
 # stagehand
 
 Drive a Blood `pkg/ui` app from another process through its accessibility tree. It opens no window and needs no GPU or display server.
@@ -21,6 +29,8 @@ $ stagehand stop
 ```
 
 A selector has to match exactly one node. If it matches none or several, the command fails, nothing is clicked, and you get the candidates.
+
+Read the [documentation](https://dass-blood.github.io/stagehand/), or the [protocol reference](docs/protocol.md) if you are writing your own client. To work on stagehand itself, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status
 
@@ -166,6 +176,10 @@ blood run stagehand.e2e.main
 The first line downloads the packages in `package.lock`, once. The second builds the client and both examples, runs the unit tests with `blood test`, drives the examples through the client, and checks the client against [`tests/fake_app`](tests/fake_app/fake_app.blood), a small program that crashes, hangs or answers nonsense on request. Add `-- --only TEXT` to run the end-to-end tests with `TEXT` in their name.
 
 The tests are written in Blood like the rest of the repository. They need no Python or anything else beyond what Blood needs to build.
+
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the checks to run, how to change the protocol and how to add a control or selector. Report security problems as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
