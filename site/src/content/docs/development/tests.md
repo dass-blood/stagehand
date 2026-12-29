@@ -25,8 +25,8 @@ blood run stagehand.e2e.main
 ```text title="What success looks like"
 ok: check
 ok: 0 lint findings
-ok listed=0 picked=18 executed=18 passed=18 failed=0 skipped=0 refused=0
-33 of 33 end-to-end tests passed in 1347 ms
+ok listed=0 picked=21 executed=21 passed=21 failed=0 skipped=0 refused=0
+37 of 37 end-to-end tests passed in 2697 ms
 ```
 
 Those are the last lines of each command, from Linux x86-64 on 29 December 2026. Times vary. `blood test` runs again as part of the last command.
@@ -63,7 +63,7 @@ blood run stagehand.e2e.main -- --no-build --only "counter: session"
 
 ## In CI
 
-[ci.yml](https://github.com/dass-blood/stagehand/blob/main/.github/workflows/ci.yml) runs the four commands on Linux x86-64 and arm64, macOS arm64 and Windows x86-64. It also cross-compiles for macOS x86-64 and Windows arm64. [release.yml](https://github.com/dass-blood/stagehand/blob/main/.github/workflows/release.yml) runs all of that before it packs the six archives.
+[ci.yml](https://github.com/dass-blood/stagehand/blob/main/.github/workflows/ci.yml) runs the four commands on Linux x86-64 and arm64, macOS arm64 and Windows x86-64. It also cross-compiles for macOS x86-64 and Windows arm64. [release.yml](https://github.com/dass-blood/stagehand/blob/main/.github/workflows/release.yml) runs all of that before it packs the six archives. A change to documentation alone does not start ci.yml. [pages.yml](https://github.com/dass-blood/stagehand/blob/main/.github/workflows/pages.yml) builds this site when something in `site/` or `assets/` changes.
 
 ## This website
 

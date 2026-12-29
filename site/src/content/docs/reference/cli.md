@@ -4,16 +4,16 @@ description: Every stagehand command, flag, default, output stream and exit stat
 ---
 
 ```text
-stagehand run APP SCENARIO.json      start, replay, stop
-stagehand launch APP                 start and keep running
-stagehand tree                       print the accessibility tree
-stagehand click   SELECTOR           activate a control, or focus a text field
-stagehand type    TEXT [SELECTOR]    type into a text field
-stagehand key     CHORD [SELECTOR]   press a key
-stagehand scroll  DY SELECTOR        turn the wheel over a node
-stagehand expect  SELECTOR [CHECKS]  check what is on screen
-stagehand advance MS                 move the app's clock
-stagehand stop                       end the session
+stagehand run APP SCENARIO.json        start, replay, stop
+stagehand launch APP                   start and keep running
+stagehand tree                         print the accessibility tree
+stagehand click   SELECTOR             activate a control, or focus a text field
+stagehand type    TEXT [SELECTOR]      type into a text field
+stagehand key     CHORD [SELECTOR]     press a key
+stagehand scroll  DY SELECTOR          turn the wheel over a node
+stagehand expect  [SELECTOR] [CHECKS]  check what is on screen
+stagehand advance MS                   move the app's clock
+stagehand stop                         end the session
 ```
 
 `run` stands alone. All the others work on a session that `launch` started. `stagehand --version` prints `0.1.0`. `--help` works on its own and after any command.
@@ -121,7 +121,7 @@ stagehand launch [-s NAME] [--arg VALUE]... [--timeout SECONDS] [--record FILE] 
 
 Starts `APP` and returns once it is ready. The app keeps running in the background until `stop`.
 
-`--record FILE` creates `FILE` and saves each command that succeeds as a scenario step. `tree` and `stop` are not saved. If `FILE` exists, the command fails with status 2 and does not touch it.
+`--record FILE` creates `FILE` once the app is ready, and saves each command that succeeds as a scenario step. `tree` and `stop` are not saved. If `FILE` exists, the command fails with status 2 and does not touch it.
 
 A name that is in use gives status 3:
 

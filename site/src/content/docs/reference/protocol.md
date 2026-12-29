@@ -13,7 +13,7 @@ Start the app with `STAGEHAND=1` in its environment. When it is ready it prints:
 {"event":"ready","protocol":1}
 ```
 
-After that it prints one reply per request, in order. It exits with status 0 after `quit` or at the end of its input. Blank lines are ignored.
+After that it prints one reply per request, in order. It exits with status 0 after `quit` or at the end of its input. Blank lines are ignored, and the last line may lack its newline.
 
 ## Requests
 
@@ -27,7 +27,7 @@ Every request has an `op`. Over stdio it may have a `seq` number, which the repl
 | `key` | `chord`, selector (optional) | focuses the control, then presses the key |
 | `scroll` | `dy`, selector | turns the wheel over the node by `dy` points. Positive reveals what is below |
 | `expect` | selector, [checks](#checks) | checks the screen |
-| `advance` | `ms` | moves the clock, firing timers in order |
+| `advance` | `ms` | moves the clock by up to 86400000 ms, firing timers in order |
 | `quit` | | ends the process |
 
 Each action runs frames until the app settles, so the next request sees the result.
@@ -50,7 +50,7 @@ Chords are written as for [`stagehand key`](../cli/#key).
 | `name` | the whole accessible name |
 | `name_contains` | part of the name |
 | `path` | view keys joined by `/`. `#N` is the row declared with index `N` |
-| `id` | 16 hex digits from a tree |
+| `id` | 16 lowercase hex digits from a tree |
 | `index` | the Nth match of the other keys, from 0 |
 
 All given keys must hold. `id` and `path` exclude each other. Everything except `expect` needs exactly one match.
@@ -105,8 +105,8 @@ All given keys must hold. `id` and `path` exclude each other. Everything except 
 
 | `code` | Meaning |
 |---|---|
-| `bad_request` | not JSON, an unknown op, key or role, or keys that contradict each other |
-| `no_match` | nothing matched, or `index` was out of range. `candidates` are the nearest nodes |
+| `bad_request` | not JSON, an unknown op, key or role, a value that cannot be read, or keys that contradict each other |
+| `no_match` | nothing matched, and `candidates` are the nearest nodes. Or `index` was out of range, and they are the nodes that did match |
 | `ambiguous` | several matched. `candidates` lists them in `index` order, with a named sibling in `near` |
 | `disabled` | the control is disabled |
 | `unreachable` | the control is scrolled out of view or covered |
@@ -133,7 +133,7 @@ The client adds these for problems with the process itself:
 
 A session started with `stagehand launch` accepts the same requests on a Unix socket, `NAME.sock` in the [session directory](../cli/#session-files). There is no greeting, and replies have no `seq`. It takes one client at a time. `quit` also ends the session.
 
-On Windows a session listens on `127.0.0.1` instead, on a port the system picks. `NAME.port` holds one line, `PORT TOKEN`. Connect to the port and send the token as the first line, then requests as above. A wrong token, or none within a second, gets the connection closed with no answer.
+On Windows a session listens on `127.0.0.1` instead, on a port the system picks. `NAME.port` holds one line, `PORT TOKEN`. Connect to the port and send the token as the first line, then requests as above. A wrong token, or no whole one within a second, gets the connection closed with no answer.
 
 The file keeps other users out, so it is only as private as its directory. `STAGEHAND_TCP=1` makes the client do the same on Linux and macOS.
 

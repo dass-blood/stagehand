@@ -1,5 +1,6 @@
 /build/
 /stagehand
+/stagehand.exe
 /site/node_modules/
 /site/dist/
 /site/.astro/
