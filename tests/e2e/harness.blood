@@ -36,8 +36,11 @@ priv fn Stage.command(s: Stage, args: [str]) -> std.sys.Command needs { std.sys.
         if key == "DISPLAY" || key == "WAYLAND_DISPLAY" || key == "WAYLAND_SOCKET" { continue }
         env.push("$key=$value")
     }
+    // On Windows std enforces a timeout with a job that kills everything in it when the command ends,
+    // and that would take the session `launch` leaves behind.
+    let timeout_ns = if std.os.target() is .Windows { 0 } else { MINUTE_NS }
     std.sys.Command {
-        args: args.to_vec(), cwd: s.dir.clone(), env: .Some(env), timeout_ns: MINUTE_NS
+        args: args.to_vec(), cwd: s.dir.clone(), env: .Some(env), timeout_ns
         ..std.sys.command(s.program("stagehand"))
     }
 }
