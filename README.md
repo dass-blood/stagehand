@@ -44,6 +44,7 @@ The client is written in Blood too. Build it with Blood 0.0.25 (which needs Clan
 ```sh
 git clone https://github.com/dass-blood/stagehand
 cd stagehand
+blood pkg fetch
 blood build stagehand.cli.main -o stagehand
 install -Dm755 stagehand ~/.local/bin/stagehand
 ```
@@ -156,10 +157,11 @@ tests/run.sh
 That is short for this, which works on every system:
 
 ```sh
+blood pkg fetch
 blood run stagehand.e2e.main
 ```
 
-It builds the client and both examples, runs the unit tests with `blood test`, drives the examples through the client, and checks the client against [`tests/fake_app`](tests/fake_app/fake_app.blood), a small program that crashes, hangs or answers nonsense on request. Add `-- --only TEXT` to run the end-to-end tests with `TEXT` in their name.
+The first line downloads the packages in `package.lock`, once. The second builds the client and both examples, runs the unit tests with `blood test`, drives the examples through the client, and checks the client against [`tests/fake_app`](tests/fake_app/fake_app.blood), a small program that crashes, hangs or answers nonsense on request. Add `-- --only TEXT` to run the end-to-end tests with `TEXT` in their name.
 
 The tests are written in Blood like the rest of the repository. They need no Python or anything else beyond what Blood needs to build.
 
