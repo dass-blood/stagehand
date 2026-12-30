@@ -21,7 +21,7 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
         Dep {
             name: "stagehand"
-            source: .Git { url: "https://github.com/dass-blood/stagehand.git", branch: "main" }
+            source: .Git { url: "https://github.com/dass-blood/stagehand.git", tag: "v0.1.0" }
             caps: [.Env, .Stdio]
         },
     ]
@@ -29,6 +29,12 @@ Package {
 ```
 
 `.Env` lets the library look for `STAGEHAND`, and `.Stdio` lets it speak the protocol. The package needs both capabilities itself to pass them on.
+
+In a package that has `ui` already, this adds the same lines:
+
+```sh
+blood pkg add github:dass-blood/stagehand --tag v0.1.0 --caps Env,Stdio
+```
 
 ## 2. Branch in `main`
 

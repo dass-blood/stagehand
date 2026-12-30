@@ -1,11 +1,36 @@
 ---
 import Copy from './Copy.astro';
 const base = import.meta.env.BASE_URL;
+const release = 'https://github.com/dass-blood/stagehand/releases/download/v0.1.0';
 const ways = [
   {
+    id: 'homebrew',
+    label: 'Homebrew',
+    code: 'brew install dass-blood/tap/stagehand',
+    note: 'Linux and macOS, x86-64 and arm64. Installs v0.1.0.',
+  },
+  {
+    id: 'scoop',
+    label: 'Scoop',
+    code: `scoop bucket add dass-blood https://github.com/dass-blood/scoop-bucket
+scoop install stagehand`,
+    note: 'Windows x86-64 and arm64. Installs v0.1.0.',
+  },
+  {
+    id: 'archive',
+    label: 'Release archive',
+    code: `curl -fsSLO ${release}/stagehand-v0.1.0-linux-x86_64.tar.gz
+curl -fsSLO ${release}/SHA256SUMS.txt
+sha256sum --ignore-missing -c SHA256SUMS.txt
+tar xzf stagehand-v0.1.0-linux-x86_64.tar.gz
+mkdir -p ~/.local/bin
+cp stagehand-v0.1.0-linux-x86_64/stagehand ~/.local/bin/`,
+    note: 'Linux x86-64, glibc 2.34 or newer. There are archives for five more systems.',
+  },
+  {
     id: 'source',
-    label: 'Build from source',
-    code: `git clone https://github.com/dass-blood/stagehand
+    label: 'Source',
+    code: `git clone --branch v0.1.0 https://github.com/dass-blood/stagehand
 cd stagehand
 blood pkg fetch
 blood build stagehand.cli.main -o stagehand
@@ -14,23 +39,11 @@ cp stagehand ~/.local/bin/`,
     note: 'Needs Blood 0.0.25, Clang 16 or newer and Git.',
   },
   {
-    id: 'archive',
-    label: 'Release archive',
-    code: `gh run download 52443047486 -R dass-blood/stagehand -n stagehand-main-linux-x86_64
-tar xzf stagehand-main-linux-x86_64.tar.gz
-mkdir -p ~/.local/bin
-cp stagehand-main-linux-x86_64/stagehand ~/.local/bin/`,
-    note: 'Linux x86-64, glibc 2.34 or newer. No version is tagged yet, so this gets the archive the release workflow built on 29 December 2026. Needs a signed-in GitHub CLI.',
-  },
-  {
     id: 'library',
-    label: 'Blood dependency',
-    code: `Dep {
-    name: "stagehand"
-    source: .Git { url: "https://github.com/dass-blood/stagehand.git", branch: "main" }
-    caps: [.Env, .Stdio]
-},`,
-    note: 'Goes in deps in your package.blood, next to ui. Then run blood pkg lock. This is the library your app links. You need the client as well.',
+    label: 'Blood library',
+    code: 'blood pkg add github:dass-blood/stagehand --tag v0.1.0 --caps Env,Stdio',
+    note: 'Run it in your app, which needs the client as well. This is the library your app links.',
+    link: { href: 'https://blood.supply/registry/#/dass-blood/stagehand', text: 'See it on blood.supply' },
   },
 ];
 ---
@@ -59,7 +72,9 @@ cp stagehand-main-linux-x86_64/stagehand ~/.local/bin/`,
           <pre tabindex="0" aria-label={way.label} set:text={way.code} />
           <Copy from="pre" />
         </div>
-        <p>{way.note}</p>
+        <p>
+          {way.note} {way.link && <a href={way.link.href}>{way.link.text}</a>}
+        </p>
       </div>
     ))
   }

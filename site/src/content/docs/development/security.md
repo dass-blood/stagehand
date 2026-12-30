@@ -15,7 +15,7 @@ Fixes go into the latest release and `main`. Older versions do not get them.
 
 ## What is meant to hold
 
-- **Another user on the machine cannot drive your session.** On Linux and macOS the directory of the Unix socket keeps them out. On Windows, and with `STAGEHAND_TCP=1`, a random token does. The file that holds it is as private as its directory.
+- **Another user on the machine cannot drive your session.** On Linux and macOS the directory of the Unix socket keeps them out: stagehand only uses one that belongs to you and that nobody else can open. On Windows, and with `STAGEHAND_TCP=1`, a random token does. The file that holds it is as private as its directory.
 - **A session name cannot reach files outside the session directory.**
 - **A scenario file or a reply from the app cannot make the client run another program**, or write outside the session directory and the `--record` file.
 

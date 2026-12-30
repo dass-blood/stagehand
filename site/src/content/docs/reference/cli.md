@@ -25,7 +25,7 @@ stagehand stop                         end the session
 | 0 | success |
 | 1 | a step failed: a selector did not resolve, a control could not be used, or a check did not hold |
 | 2 | bad usage: an unknown flag, a malformed request or a broken scenario file |
-| 3 | the app or session is gone: it did not start, crashed, timed out or was never there |
+| 3 | the app or session is gone: it did not start, crashed, timed out, broke the protocol or was never there |
 
 ## Output
 
@@ -78,7 +78,7 @@ For `click`, `type`, `key`, `scroll` and `expect`. All parts you give have to ho
 stagehand run [--arg VALUE]... [--timeout SECONDS] [--json] APP SCENARIO.json
 ```
 
-Starts `APP`, replays the [scenario](../scenarios/), sends `quit` and waits for the app to exit. It stops at the first step that fails. An app that exits with a non-zero status after `quit` fails the run, even if every step passed.
+Starts `APP`, replays the [scenario](../scenarios/), sends `quit` and waits for the app to exit. It stops at the first step that fails. An app that refuses `quit`, or exits with a non-zero status after it, fails the run, even if every step passed.
 
 `APP` is a file, or a program on `PATH` if no such file exists.
 
@@ -121,7 +121,7 @@ stagehand launch [-s NAME] [--arg VALUE]... [--timeout SECONDS] [--record FILE] 
 
 Starts `APP` and returns once it is ready. The app keeps running in the background until `stop`.
 
-`--record FILE` creates `FILE` once the app is ready, and saves each command that succeeds as a scenario step. `tree` and `stop` are not saved. If `FILE` exists, the command fails with status 2 and does not touch it.
+`--record FILE` creates `FILE` once the app is ready, and saves each command that succeeds as a scenario step. `tree` and `stop` are not saved. If `FILE` exists, the command fails with status 2 and does not touch it. Two sessions cannot record to one file, and none can record over a session's own files. On Linux and macOS only you can read the recording; use `chmod` to share it.
 
 A name that is in use gives status 3:
 
@@ -222,6 +222,8 @@ Checks what is on screen and changes nothing. With only a selector it passes whe
 
 `--text` and `--text-contains` narrow the match like a selector. `--count`, `--absent` and the state checks exclude each other. Several state checks can go together.
 
+A button has no value and cannot be checked, so `--value ""` and `--no-checked` fail on one.
+
 ```sh
 stagehand expect --role switch --count 3
 stagehand expect --role switch --name "Water plants" --checked
@@ -255,12 +257,14 @@ Sessions live in the first of these directories that applies:
 | Linux, macOS | `stagehand-UID` in the system's temporary directory. For root, `/var/run/stagehand` |
 | Windows | `%LOCALAPPDATA%\stagehand` |
 
+On Linux and macOS the directory has to belong to you and be closed to everyone else, mode 700. stagehand creates it that way, and refuses one that is not, or that is a symbolic link.
+
 | File | Holds |
 |---|---|
 | `NAME.sock` | the Unix socket |
 | `NAME.port` | the port and token, where sessions use TCP |
 | `NAME.lock` | a lock that is held while the session runs |
-| `NAME.log` | what went wrong in the background process |
+| `NAME.log` | what went wrong in the background process. Emptied when a session starts |
 
 ## Environment
 

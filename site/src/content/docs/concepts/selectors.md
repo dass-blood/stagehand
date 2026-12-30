@@ -13,7 +13,7 @@ A selector names one node. Every part you give has to hold, and an action needs 
 | `--name NAME` | the whole accessible name | most controls |
 | `--name-contains TEXT` | part of the name | names with a count or date in them |
 | `--path PATH` | the chain of view keys | rows that repeat the same controls |
-| `--id ID` | 16 hex digits printed by `tree --ids` | a quick try in the shell |
+| `--id ID` | 16 hex digits printed by `tree --ids`, without the `#` | a quick try in the shell |
 | `--index N` | the Nth match of the other parts, from 0 | a list where only the position matters |
 
 `--id` and `--path` exclude each other. Names are compared exactly, including case.
@@ -39,7 +39,7 @@ Each line gives you a way out:
 
 - `[1]` is the number for `--index 1`.
 - `near "Call the bank"` is the first sibling that has a different name. It tells you which row you are looking at. You cannot select by it.
-- `#a5c3205ace506872` is the value for `--id`.
+- `#a5c3205ace506872` is the node's id. Leave out the `#` when you pass it on: `--id a5c3205ace506872`.
 
 At most 12 candidates are listed.
 

@@ -17,7 +17,7 @@ After that it prints one reply per request, in order. It exits with status 0 aft
 
 ## Requests
 
-Every request has an `op`. Over stdio it may have a `seq` number, which the reply repeats, or 0 if there was none. Unknown keys are an error.
+Every request has an `op`. Over stdio it may have a `seq` number, which the reply repeats, or 0 if there was none. Unknown keys are an error, and so are a key given twice and a key set to `null`.
 
 | `op` | Keys | Effect |
 |---|---|---|
@@ -27,7 +27,7 @@ Every request has an `op`. Over stdio it may have a `seq` number, which the repl
 | `key` | `chord`, selector (optional) | focuses the control, then presses the key |
 | `scroll` | `dy`, selector | turns the wheel over the node by `dy` points. Positive reveals what is below |
 | `expect` | selector, [checks](#checks) | checks the screen |
-| `advance` | `ms` | moves the clock by up to 86400000 ms, firing timers in order |
+| `advance` | `ms` | moves the clock by up to 86400000 ms, firing timers in order. Refused if the clock would pass its end, 292 years on |
 | `quit` | | ends the process |
 
 Each action runs frames until the app settles, so the next request sees the result.
@@ -66,6 +66,8 @@ All given keys must hold. `id` and `path` exclude each other. Everything except 
 | `absent: true` | none match |
 | any of `value`, `checked`, `selected`, `disabled`, `focused` | exactly one matches and is in that state |
 
+A button has no `value` and cannot be `checked`. Asking for either fails, even for `""` or `false`. The [nodes](#nodes) table says which nodes have them.
+
 `quit: true` checks that the app asked to quit. It can stand alone.
 
 ## Replies
@@ -84,6 +86,8 @@ All given keys must hold. `id` and `path` exclude each other. Everything except 
 | `matches` | `expect` | how many nodes matched |
 | `handled` | `key` | whether the app or toolkit used the key |
 | `app_quit` | any | `true` once the app has asked to quit |
+
+`ok` is always there. If it is `true` there is no `error`, and if it is `false` there is one, with a `code` and a `message`. The client ends the app over a reply that breaks this rule.
 
 ### Nodes
 
@@ -112,6 +116,7 @@ All given keys must hold. `id` and `path` exclude each other. Everything except 
 | `unreachable` | the control is scrolled out of view or covered |
 | `not_actionable` | the node is not a control |
 | `not_editable` | `type` was aimed at something other than an editable single-line field |
+| `duplicate_id` | the app gave two views under one parent the same key, so their nodes cannot be told apart. From `tree`, or from a request that picked one of them |
 | `expect_failed` | the check did not hold. `candidates` shows what was there |
 | `app_quit` | the app has quit and takes no more input |
 
@@ -125,13 +130,14 @@ The client adds these for problems with the process itself:
 | `app_exited` | the app ended during a request, or badly after `quit` | 3 |
 | `timeout` | the app did not answer in time | 3 |
 | `no_session` | there is no session with that name, or it ended | 3 |
+| `protocol_error` | the app sent a malformed or oversized reply, or refused to quit | 3 |
 | `record_failed` | a step passed but the scenario file could not be written | 1 |
 
 `bad_request` gives exit status 2. All the others give 1.
 
 ## Sessions
 
-A session started with `stagehand launch` accepts the same requests on a Unix socket, `NAME.sock` in the [session directory](../cli/#session-files). There is no greeting, and replies have no `seq`. It takes one client at a time. `quit` also ends the session.
+A session started with `stagehand launch` accepts the same requests on a Unix socket, `NAME.sock` in the [session directory](../cli/#session-files). There is no greeting, and replies have no `seq`. It takes one client at a time. `quit` also ends the session. One with any key besides `op` and `seq` is refused.
 
 On Windows a session listens on `127.0.0.1` instead, on a port the system picks. `NAME.port` holds one line, `PORT TOKEN`. Connect to the port and send the token as the first line, then requests as above. A wrong token, or no whole one within a second, gets the connection closed with no answer.
 
@@ -140,6 +146,8 @@ The file keeps other users out, so it is only as private as its directory. `STAG
 ## Limits
 
 The client does not read JSON nested more than 256 levels deep, which is a tree about 128 nodes deep. It treats such a reply as noise and times out.
+
+A line can be at most 8388608 bytes long in either direction. A longer request gets a `bad_request` with `seq` 0, and the next line is read as usual. A longer reply ends the app.
 
 ## Versions
 

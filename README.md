@@ -49,10 +49,25 @@ If the Wayland, X11 and font development packages are installed when you build o
 
 ## Install
 
-The client is written in Blood too. Build it with Blood 0.0.25 (which needs Clang 16 or newer) and put it on your `PATH`:
+On Linux and macOS:
 
 ```sh
-git clone https://github.com/dass-blood/stagehand
+brew install dass-blood/tap/stagehand
+```
+
+On Windows:
+
+```powershell
+scoop bucket add dass-blood https://github.com/dass-blood/scoop-bucket
+scoop install stagehand
+```
+
+Or take an archive for your system from the [v0.1.0 release](https://github.com/dass-blood/stagehand/releases/tag/v0.1.0) and check it against `SHA256SUMS.txt`. The programs are not signed or notarized, so macOS and Windows may warn about a downloaded copy. The Linux x86-64 one needs glibc 2.34 or newer.
+
+The client is written in Blood too. To build it yourself you need Blood 0.0.25 and Clang 16 or newer:
+
+```sh
+git clone --branch v0.1.0 https://github.com/dass-blood/stagehand
 cd stagehand
 blood pkg fetch
 blood build stagehand.cli.main -o stagehand
@@ -62,11 +77,9 @@ cp stagehand ~/.local/bin/
 
 On Windows, build with `-o stagehand.exe` and put that on your `PATH`. Blood needs the Visual Studio C++ build tools there.
 
-Tagged versions have built binaries on the [releases page](https://github.com/dass-blood/stagehand/releases), with a `SHA256SUMS.txt`. They are not signed or notarized, so macOS and Windows may warn about a downloaded copy. The Linux x86-64 one needs glibc 2.34 or newer.
-
 The client lives in its own package under `cli/` and uses only Blood's `std`, with no C code. Apps that depend on the library do not pull it in.
 
-Sessions use a Unix socket on Linux and macOS. Blood's `std` has none on Windows, so there the client uses a loopback TCP port, guarded by a random token in a file under your `%LOCALAPPDATA%`. A tool that runs `stagehand launch` inside a job object that kills its processes on close will end the session along with the command.
+Sessions use a Unix socket on Linux and macOS, in a directory that has to be yours and closed to everyone else (mode 700). If you set `STAGEHAND_DIR`, let stagehand create it. Blood's `std` has none on Windows, so there the client uses a loopback TCP port, guarded by a random token in a file under your `%LOCALAPPDATA%`. A tool that runs `stagehand launch` inside a job object that kills its processes on close will end the session along with the command.
 
 For a coding agent, `npx skills add dass-blood/stagehand` installs [`skills/stagehand/SKILL.md`](skills/stagehand/SKILL.md), a one-page reference for wiring an app, the selectors and the limits.
 
@@ -85,7 +98,7 @@ deps: [
 ]
 ```
 
-`package.lock` pins the commit. Then branch in `main`, passing the same size, state and callbacks to both:
+Or run `blood pkg add github:dass-blood/stagehand --tag v0.1.0 --caps Env,Stdio`, which writes the same thing. The library is [listed on blood.supply](https://blood.supply/registry/#/dass-blood/stagehand) too. `package.lock` pins the commit. Then branch in `main`, passing the same size, state and callbacks to both:
 
 ```blood
 pub fn main() -> u8 {
@@ -126,10 +139,10 @@ Selector parts, all of which must hold: `--role`, `--name` (exact), `--name-cont
 | `--text T`, `--text-contains T` | a node's name or value is, or contains, `T` |
 | `--count N` | exactly `N` nodes match |
 | `--absent` | nothing matches |
-| `--value V`, `--checked`, `--selected`, `--disabled`, `--focused` | exactly one node matches and is in that state (`--no-checked` and so on for the opposite) |
+| `--value V`, `--checked`, `--selected`, `--disabled`, `--focused` | exactly one node matches and is in that state (`--no-checked` and so on for the opposite). Fails on a node that has no value or cannot be checked |
 | `--quit` | the app has asked to quit |
 
-Exit status is 0 for success, 1 for a failed step, 2 for bad usage, and 3 if the app crashed, hung or isn't running. An app gets 10 seconds to start and to answer each request; `--timeout SECONDS` on `run` and `launch` changes that.
+Exit status is 0 for success, 1 for a failed step, 2 for bad usage, and 3 if the app crashed, hung, broke the protocol or isn't running. An app gets 10 seconds to start and to answer each request; `--timeout SECONDS` on `run` and `launch` changes that.
 
 ## Scenarios
 
@@ -145,7 +158,7 @@ Exit status is 0 for success, 1 for a failed step, 2 for bad usage, and 3 if the
 
 `stagehand run ./counter scenario.json` starts a fresh process, stops at the first failure and exits non-zero. `--json` prints a report for CI.
 
-To record one, use `stagehand launch ./counter --record scenario.json` and work through the session by hand. The file must not exist yet. Commands that succeed are saved; failed ones and `tree` are not. Steps are protocol requests, described in [docs/protocol.md](docs/protocol.md).
+To record one, use `stagehand launch ./counter --record scenario.json` and work through the session by hand. The file must not exist yet, and only you can read it. Commands that succeed are saved; failed ones and `tree` are not. Steps are protocol requests, described in [docs/protocol.md](docs/protocol.md).
 
 ## Time
 

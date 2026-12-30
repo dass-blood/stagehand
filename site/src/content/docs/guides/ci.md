@@ -76,7 +76,7 @@ on: [push, pull_request]
 permissions:
   contents: read
 env:
-  STAGEHAND_COMMIT: 61d36a2f61705ed141ea9bca75189c5ab313805a
+  STAGEHAND_VERSION: v0.1.0
 jobs:
   replay:
     runs-on: ubuntu-24.04
@@ -85,25 +85,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dass-blood/stagehand/.github/actions/setup-blood@61d36a2f61705ed141ea9bca75189c5ab313805a
+      - uses: dass-blood/stagehand/.github/actions/setup-blood@5919e3416909eaf4c94d709c6d086f83c785691a # v0.1.0
         with:
           version: "0.0.25"
-      - name: Build the client
+      - name: Install the client
         run: |
-          git clone https://github.com/dass-blood/stagehand "$RUNNER_TEMP/stagehand"
-          cd "$RUNNER_TEMP/stagehand"
-          git checkout "$STAGEHAND_COMMIT"
-          mkdir "$RUNNER_TEMP/bin"
-          blood pkg fetch
-          blood build stagehand.cli.main -o "$RUNNER_TEMP/bin/stagehand"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          name="stagehand-$STAGEHAND_VERSION-linux-x86_64"
+          url="https://github.com/dass-blood/stagehand/releases/download/$STAGEHAND_VERSION"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$url/$name.tar.gz"
+          curl -fsSLO "$url/SHA256SUMS.txt"
+          sha256sum --ignore-missing -c SHA256SUMS.txt
+          tar xzf "$name.tar.gz"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
       - name: Build the app
         run: blood build lamp.main -o lamp
       - name: Replay
         run: stagehand run ./lamp tests/lamp.json
 ```
 
-Use one commit for the client and for the library in your `package.lock`. They check each other's protocol version when they start, but new selectors and checks can arrive without a version change.
+Use one version for the client and for the library in your `package.blood`. They check each other's protocol version when they start, but new selectors and checks can arrive without a version change.
 
 ## Keep a report
 

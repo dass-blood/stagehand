@@ -28,6 +28,9 @@ These hold for version 0.1.0.
 | One `advance` | 86,400,000 ms |
 | Depth of a tree the client can read | about 128 nodes |
 | Lines of app output quoted after a crash | 20 |
+| One request or reply | 8,388,608 bytes |
+| One line of app output quoted after a crash | 1,048,576 bytes |
+| The app's clock | 292 years |
 | Clients on one session at a time | 1. Others wait |
 
 ## If one of these blocks you

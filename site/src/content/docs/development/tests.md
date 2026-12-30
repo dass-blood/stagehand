@@ -25,17 +25,17 @@ blood run stagehand.e2e.main
 ```text title="What success looks like"
 ok: check
 ok: 0 lint findings
-ok listed=0 picked=21 executed=21 passed=21 failed=0 skipped=0 refused=0
-37 of 37 end-to-end tests passed in 2697 ms
+ok listed=0 picked=36 executed=36 passed=36 failed=0 skipped=0 refused=0
+54 of 54 end-to-end tests passed in 3244 ms
 ```
 
-Those are the last lines of each command, from Linux x86-64 on 29 December 2026. Times vary. `blood test` runs again as part of the last command.
+Those are the last lines of each command, from Linux x86-64 on 30 December 2026. Times vary. `blood test` runs again as part of the last command.
 
 `tests/run.sh` is short for `blood pkg fetch` followed by `blood run stagehand.e2e.main`.
 
 ## Unit tests
 
-`src/stage_tests.blood` tests the library against a small form. `cli/src/cli_tests.blood` tests how the client builds requests and reads files. To run some of them:
+`src/stage_tests.blood` tests the library against a small form, and `src/clock_tests.blood` looks inside it. `cli/src/cli_tests.blood` tests how the client builds requests and reads files. To run some of them:
 
 ```sh
 blood test -k "chords"
@@ -49,7 +49,7 @@ blood test -k "chords"
 |---|---|
 | `counter` | a whole session, the tree, ids, two sessions at once, the shipped scenario |
 | `checklist` | ambiguity, typing, the clock, recording, quitting |
-| `client` | crashes, hangs, wrong protocol versions, bad scenario files, the socket |
+| `client` | crashes, hangs, malformed replies, bad scenario files, recordings, the session directory, the socket |
 | `tcp` | the same sessions over a TCP port, and a wrong token |
 
 Run one of them:

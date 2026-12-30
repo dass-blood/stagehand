@@ -56,9 +56,11 @@ stagehand: bad_request: v.json: steps must be a non-empty list
 stagehand: bad_request: v.json: unknown key 'name'
 stagehand: bad_request: v.json: step 1 needs an op: click, type, key, scroll, expect, advance, tree
 stagehand: bad_request: v.json: step 1 must not set seq
+stagehand: bad_request: v.json: step 1: key 'name' is null; give it a value or leave it out
+stagehand: bad_request: v.json: key 'steps' is there twice in one object
 ```
 
-The keys inside a step are checked by the app when it gets there. A misspelt one fails that step, also with exit status 2:
+The other keys inside a step are checked by the app when it gets there. A misspelt one fails that step, also with exit status 2:
 
 ```text
 FAIL   1  click nmae="Add one"
@@ -92,7 +94,7 @@ failed: 0 of 1 steps, v.json
 
 | Key | Meaning |
 |---|---|
-| `ok` | whether the whole run passed |
+| `ok` | whether every step passed and the app left cleanly |
 | `scenario` | the file, as you gave it |
 | `passed`, `total` | steps that passed, and steps in the file |
 | `steps` | the steps that ran. Each has its number, the request and the keys of the [reply](../protocol/#replies) |

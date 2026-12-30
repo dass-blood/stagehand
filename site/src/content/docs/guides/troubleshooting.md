@@ -87,6 +87,19 @@ Other messages with this code:
 | `session 'default' is already running` | `stagehand stop`, or use another name with `-s` |
 | `the app speaks protocol 2, this client speaks 1` | build the client and the app from the same stagehand commit |
 | `... is open to other users` | make the session directory private with `chmod 700`, or set `STAGEHAND_DIR` |
+| `... belongs to another user`, `... is a symbolic link` | set `STAGEHAND_DIR` to a directory of your own |
+
+## `duplicate_id`
+
+```text
+stagehand: duplicate_id: 2 nodes have the id 9b808f6b33a1c654; give views under one parent different keys
+```
+
+Two views under the same parent were given the same key in `draw`. `pkg/ui` works ids out from keys, so it cannot tell them apart either. The two nodes are listed below the message.
+
+## `protocol_error`
+
+The app sent a reply that does not follow the [protocol](../../reference/protocol/#replies), or refused to quit. An app that uses the library never does. If yours does, something else in it is printing JSON with a `seq` to stdout.
 
 ## `app_exited`
 

@@ -9,10 +9,21 @@ Drives a Blood `pkg/ui` app from another process through its accessibility tree,
 
 ## Install
 
-Download a release binary from `https://github.com/dass-blood/stagehand/releases`, or build from source with Blood 0.0.25:
+The current release is v0.1.0.
 
 ```sh
-git clone https://github.com/dass-blood/stagehand
+brew install dass-blood/tap/stagehand                                    # Linux and macOS
+```
+
+```powershell
+scoop bucket add dass-blood https://github.com/dass-blood/scoop-bucket   # Windows
+scoop install stagehand
+```
+
+Archives with a `SHA256SUMS.txt` are at `https://github.com/dass-blood/stagehand/releases/tag/v0.1.0`. To build from source with Blood 0.0.25:
+
+```sh
+git clone --branch v0.1.0 https://github.com/dass-blood/stagehand
 cd stagehand
 blood pkg fetch
 blood build stagehand.cli.main -o stagehand
@@ -34,6 +45,8 @@ deps: [
     },
 ]
 ```
+
+`blood pkg add github:dass-blood/stagehand --tag v0.1.0 --caps Env,Stdio` writes the `stagehand` entry for you. The package is listed at `https://blood.supply/registry/#/dass-blood/stagehand`.
 
 Then lock and build:
 
@@ -78,22 +91,23 @@ Replay in CI against a fresh process (stops on the first failure):
 stagehand run ./checklist scenario.json --json
 ```
 
-Flag scopes: `--arg VALUE` (use `--arg=--flag` for flags) and `--timeout SECONDS` (default 10) apply to `launch` and `run`. `-s NAME` selects a session on `launch` and session commands (not `run`). Set `STAGEHAND_DIR` to isolate session files, or `STAGEHAND_TCP=1` to use loopback TCP on Unix.
+Flag scopes: `--arg VALUE` (use `--arg=--flag` for flags) and `--timeout SECONDS` (default 10) apply to `launch` and `run`. `-s NAME` selects a session on `launch` and session commands (not `run`). Set `STAGEHAND_DIR` to isolate session files (let `stagehand` create it; an existing one must be yours, mode 700 and not a symbolic link), or `STAGEHAND_TCP=1` to use loopback TCP on Unix.
 
 ## Selectors, checks and traps
 
 - `tree --ids` prints roles, names, values, states and 16-hex-digit ids, not paths. Build `--path` from the view keys in `draw`, starting at the root (for example `v.col("root")` > `v.row("item-${id}")` > `v.button("remove")` gives `root/item-2/remove`).
-- All provided selector parts (`--role`, `--name`, `--name-contains`, `--path`, `--id`, `--index`) are ANDed; `--id` and `--path` cannot be combined. Action commands and state `expect` checks require exactly one match. Plain `expect` passes on one or more matches; `--count N` and `--absent` check cardinality.
+- All provided selector parts (`--role`, `--name`, `--name-contains`, `--path`, `--id`, `--index`) are ANDed; `--id` takes the digits without the `#` that `tree --ids` prints, and cannot be combined with `--path`. Action commands and state `expect` checks require exactly one match. Plain `expect` passes on one or more matches; `--count N` and `--absent` check cardinality.
 - Prefer `--role` + `--name` or identity-key `--path` in saved scenarios; `#N` row indexes shift when items reorder, and ids are opaque.
+- `--value` and `--checked`/`--no-checked` fail on a node that has no such state, such as a button.
 - Follow every action with `expect`: `key` returns `ok: true` with `handled: false` (exit `0`) when nothing handles the key.
 - `expect` takes flags, not a positional string: write `stagehand expect --text Saved`, not `stagehand expect Saved`.
 - `scroll DY` requires a selector, for example `stagehand scroll 300 --role scroll_area` (positive reveals content below).
 - Always run `stagehand stop` when finished (even after failures), and stop then relaunch after rebuilding the app binary, or a second `launch` fails with `already running` and commands keep driving the old binary.
-- Exit codes: `0` ok, `1` step or assertion failed (including `record_failed`, where the app already ran the step so do not blindly retry), `2` bad usage or invalid scenario, `3` app crashed, hung, exited non-zero after `quit`, or no session.
+- Exit codes: `0` ok, `1` step or assertion failed (including `record_failed`, where the app already ran the step so do not blindly retry), `2` bad usage or invalid scenario, `3` app crashed, hung, sent a malformed reply (`protocol_error`), refused `quit` or exited non-zero after it, or no session.
 
 ## Scenario JSON
 
-`stagehand` must be `1` and `steps` must be non-empty. Allowed ops: `click`, `type`, `key`, `scroll`, `expect`, `advance`, `tree` (no `seq` or `quit`; unknown fields are errors; keys use `snake_case`):
+`stagehand` must be `1` and `steps` must be non-empty. Allowed ops: `click`, `type`, `key`, `scroll`, `expect`, `advance`, `tree` (no `seq` or `quit`; unknown, repeated and `null` fields are errors; keys use `snake_case`):
 
 ```json
 {

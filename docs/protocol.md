@@ -8,13 +8,13 @@ One JSON object per line in each direction, UTF-8, over the app's stdin and stdo
 
 After that it prints one reply per request, in order. It exits with status 0 after `quit` or at the end of its input. Blank lines are ignored, and the last line may lack its newline.
 
-A session started with `stagehand launch` accepts the same requests on a Unix socket, without the greeting: `$STAGEHAND_DIR/NAME.sock`, or `$XDG_RUNTIME_DIR/stagehand/NAME.sock`, or `stagehand-UID/NAME.sock` in the temporary directory, which is `$TMPDIR` or `/tmp` (`/var/run/stagehand/NAME.sock` for root). Replies have no `seq` there. It takes one client at a time. A `quit` also ends the session.
+A session started with `stagehand launch` accepts the same requests on a Unix socket, without the greeting: `$STAGEHAND_DIR/NAME.sock`, or `$XDG_RUNTIME_DIR/stagehand/NAME.sock`, or `stagehand-UID/NAME.sock` in the temporary directory, which is `$TMPDIR` or `/tmp` (`/var/run/stagehand/NAME.sock` for root). Replies have no `seq` there. It takes one client at a time. A `quit` also ends the session; one with any key besides `op` and `seq` is refused.
 
 On Windows a session listens on `127.0.0.1` instead, on a port the system picks. `%LOCALAPPDATA%\stagehand\NAME.port` (or `$STAGEHAND_DIR\NAME.port`) holds one line, `PORT TOKEN`. Connect to the port and send the token as the first line, then requests as above. A wrong token, or no whole one within a second, gets the connection closed with no answer. The file is what keeps other users out, so it is only as private as its directory. Setting `STAGEHAND_TCP=1` makes the client do the same on Linux and macOS, which is how that code is tested there.
 
 ## Requests
 
-Every request has an `op`. Over stdio it may have a `seq` number, which the reply repeats (0 if there was none). Unknown keys are an error.
+Every request has an `op`. Over stdio it may have a `seq` number, which the reply repeats (0 if there was none). Unknown keys are an error, and so are a key given twice and a key set to `null`. A request line can be at most 8388608 bytes long. A longer one gets a `bad_request` with `seq` 0, and the next line is read as usual.
 
 | `op` | Keys | Effect |
 |---|---|---|
@@ -24,7 +24,7 @@ Every request has an `op`. Over stdio it may have a `seq` number, which the repl
 | `key` | `chord`, selector (optional) | focuses the control, then presses the key |
 | `scroll` | `dy`, selector | turns the wheel over the node by `dy` points; positive reveals what is below |
 | `expect` | selector, checks | see below |
-| `advance` | `ms` | moves the clock by up to 86400000 ms, firing timers in order |
+| `advance` | `ms` | moves the clock by up to 86400000 ms, firing timers in order; refused if the clock would pass its end, 292 years on |
 | `quit` | | ends the process |
 
 Each action runs frames until the app settles, so the next request sees the result.
@@ -49,7 +49,7 @@ All given keys must hold. `id` and `path` exclude each other. Everything except 
 - nothing more: at least one node matches
 - `count`: exactly that many match
 - `absent: true`: none match
-- any of `value`, `checked`, `selected`, `disabled`, `focused`: exactly one matches and is in that state
+- any of `value`, `checked`, `selected`, `disabled`, `focused`: exactly one matches and is in that state. A node without a `value` or `checked` of its own, such as a button, fails that check whatever it asks for, `""` and `false` included
 
 `quit: true` checks that the app asked to quit. It can stand alone.
 
@@ -73,6 +73,8 @@ Modifiers `cmd`, `shift`, `opt` (or `alt`) and `ctrl`, then a key, joined by `+`
 
 A node has `id`, `role` and `name`. It has `value` if it is a text field or has one, `checked` if it is a switch, a radio button or checked, `pos` and `of` in a list, and `children` if there are any. `selected`, `expanded`, `disabled`, `read_only` and `focused` appear only when true.
 
+`ok` is always there. If it is `true` there is no `error`, and if it is `false` there is one, with a `code` and a `message`. The client ends the app over a reply that breaks this rule.
+
 ## Errors
 
 ```json
@@ -88,11 +90,12 @@ A node has `id`, `role` and `name`. It has `value` if it is a text field or has 
 | `unreachable` | the control is scrolled out of view or covered |
 | `not_actionable` | the node is not a control |
 | `not_editable` | `type` was aimed at something other than an editable single-line field |
+| `duplicate_id` | the app gave two views under one parent the same key, so their nodes cannot be told apart; from `tree`, or from a request that picked one of them |
 | `expect_failed` | the check did not hold; `candidates` shows what was there |
 | `app_quit` | the app has quit and takes no more input |
 
 At most 12 candidates are listed. A failed request sends the app no message. A `type` refused because the field is read-only may still have moved focus.
 
-The client adds `launch_failed`, `app_exited`, `timeout` and `no_session` for problems with the process itself, and `record_failed` when a step passed but the scenario file could not be written.
+The client adds `launch_failed`, `app_exited`, `timeout` and `no_session` for problems with the process itself, `protocol_error` when the app sends a malformed or oversized reply or refuses to quit, and `record_failed` when a step passed but the scenario file could not be written.
 
-The client does not read JSON nested more than 256 levels deep, which is a tree about 128 nodes deep. It treats such a reply as noise and times out.
+The client does not read JSON nested more than 256 levels deep, which is a tree about 128 nodes deep. It treats such a reply as noise and times out. It stops at a line of more than 8388608 bytes on the app's stdout.

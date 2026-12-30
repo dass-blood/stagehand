@@ -16,7 +16,7 @@ Say which version and system you used, what an attacker needs to start with, and
 
 `stagehand` starts the program you name and passes it your input, so running an app you do not trust is not something it can protect you from. These are the parts meant to hold:
 
-- Another user on the machine cannot drive your session. On Linux and macOS the Unix socket's directory keeps them out. On Windows, and with `STAGEHAND_TCP=1`, a random token does, and the file that holds it is as private as its directory.
+- Another user on the machine cannot drive your session. On Linux and macOS the Unix socket's directory keeps them out: `stagehand` only uses one that belongs to you and that nobody else can open. On Windows, and with `STAGEHAND_TCP=1`, a random token does, and the file that holds it is as private as its directory.
 - A session name cannot reach files outside the session directory.
 - A scenario file, or a reply from the app, cannot make the client run another program, or write outside the session directory and the `--record` file.
 
