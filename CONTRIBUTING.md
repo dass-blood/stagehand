@@ -113,3 +113,5 @@ Keep a pull request to one change. Write the commit subject as an instruction ("
 ## Releases
 
 For maintainers. Set the version in `package.blood`, `cli/package.blood` and the `Command` header in `cli/src/main.blood`, merge, then push a matching tag such as `v0.1.0`. The release workflow runs CI, builds and packs all six targets, and publishes them with `SHA256SUMS.txt`. Starting it by hand on a branch builds the archives without publishing.
+
+A published release never changes, because Homebrew and Scoop pin the hashes of its files. If one is wrong, tag a new version. A run that failed before the release was published can be started again.

@@ -144,15 +144,28 @@ jobs:
       - name: Verify the archives
         working-directory: dist
         run: sha256sum --strict -c SHA256SUMS.txt
-      # A second attempt finds the release of the first, maybe still a draft, and completes it.
+      # Homebrew and Scoop pin the hashes of these files, so nothing here touches a release that is out. A
+      # second attempt may only finish a draft the first one left. The archives differ from build to
+      # build, so it replaces all of them and not just the missing ones.
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
-            gh release edit "$GITHUB_REF_NAME" --draft=false
-          else
-            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
-          fi
+          state=$(gh release list --limit 1000 --json tagName,isDraft \
+            --jq '.[] | select(.tagName == env.GITHUB_REF_NAME) | if .isDraft then "draft" else "published" end')
+          case "$state" in
+            published)
+              echo "::error::$GITHUB_REF_NAME is already published. Its files stay as they are; tag a new version instead."
+              exit 1
+              ;;
+            draft)
+              gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name' |
+                while read -r asset; do gh release delete-asset "$GITHUB_REF_NAME" "$asset" --yes; done
+              ;;
+            *)
+              gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes
+              ;;
+          esac
+          gh release upload "$GITHUB_REF_NAME" dist/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false
