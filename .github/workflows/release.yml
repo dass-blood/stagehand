@@ -30,11 +30,11 @@ jobs:
         include:
           - { target: linux-x64, archive: linux-x86_64, os: ubuntu-24.04, native: true }
           - { target: linux-arm64, archive: linux-arm64, os: ubuntu-24.04-arm, native: true }
-          - { target: macos-arm64, archive: macos-arm64, os: macos-15, native: true }
+          - { target: macos-arm64, archive: macos-arm64, os: macos-latest, native: true }
           - { target: windows-x64, archive: windows-x86_64, os: windows-2022, native: true, exe: .exe }
           # Blood has no release that runs on these two, but it cross-compiles to them. They are
           # published without the tests having run on them.
-          - { target: macos-x64, archive: macos-x86_64, os: macos-15, native: false }
+          - { target: macos-x64, archive: macos-x86_64, os: macos-latest, native: false }
           - { target: windows-arm64, archive: windows-arm64, os: windows-2022, native: false, exe: .exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
