@@ -7,18 +7,48 @@ const SECOND_NS: u64 = 1_000_000_000
 const TICK_NS: u64 = 100_000_000
 /// How many lines of the app's own output an error quotes.
 const TAIL: u64 = 20
+/// How much of that output is kept. Escaped as JSON it can grow sixfold, and still fits in a reply.
+const MAX_TAIL: u64 = 2_097_152
+/// And how much of any one line, so that a long one leaves room for the next.
+const MAX_TAIL_LINE: u64 = 1_048_576
+/// The longest request an app takes, as in the library's serve.blood, and the longest reply it may send.
+const MAX_REQUEST: u64 = 8_388_608
+const MAX_REPLY: u64 = 8_388_608
 
 linear struct App {
     priv child: std.sys.IoChild
     priv timeout: f64
     priv seq: u64 = 0
-    priv out: Lines = Lines {}
-    priv err: Lines = Lines {}
+    priv out: Lines = Lines { limit: MAX_REPLY }
+    priv err: Lines = Lines { limit: MAX_TAIL_LINE }
     priv out_open: bool = true
     /// Bytes read from both pipes so far.
     priv read: u64 = 0
-    /// The last lines the app wrote that were not protocol, from stdout and stderr alike.
-    priv tail: std.VecDeque<str> = std.VecDeque.new()
+    priv tail: Tail = Tail {}
+}
+
+/// The last lines the app wrote that were not protocol, from stdout and stderr alike.
+struct Tail {
+    priv lines: std.VecDeque<str> = std.VecDeque.new()
+    priv size: u64 = 0
+}
+
+priv fn Tail.add(mut t: Tail, move text: str) {
+    t.size += text.len()
+    t.lines.push_back(move text)
+    while t.lines.len() > TAIL || (t.size > MAX_TAIL && t.lines.len() > 1) {
+        if t.lines.pop_front() is .Some(old) { t.size -= old.len() }
+    }
+}
+
+fn Tail.note(mut t: Tail, line: Line) {
+    match line {
+        .Whole { bytes } if bytes.len() <= MAX_TAIL_LINE => t.add(std.text.from_utf8_lossy(bytes))
+        .Whole { bytes: start } | .Cut { start } => {
+            let kept = std.num.min(start.len(), MAX_TAIL_LINE)
+            t.add("${std.text.from_utf8_lossy(start.view_of()[0..kept])} (line cut after $kept bytes)")
+        }
+    }
 }
 
 priv fn is_bare(name: str) -> bool {
@@ -82,11 +112,6 @@ fn App.kill(move a: App) needs { std.sys.Process } {
     std.sys.IoChild.abort(move child)
 }
 
-priv fn note(mut tail: std.VecDeque<str>, line: Vec<u8>) {
-    if tail.len() == TAIL { let _ = tail.pop_front() }
-    tail.push_back(std.text.from_utf8_lossy(line))
-}
-
 /// Reads what is waiting on stdout, for at most `wait_ns`.
 priv fn read_out(mut a: App, wait_ns: u64) {
     if !a.out_open { return }
@@ -109,18 +134,20 @@ priv fn read_err(mut a: App, wait_ns: u64) -> bool {
     } catch {
         std.sys.IoError { kind, .. } => kind is .TimedOut
     }
-    while a.err.next() is .Some(line) { note(mut a.tail, line) }
-    if !open && a.err.rest() is .Some(line) { note(mut a.tail, line) }
+    while a.err.next() is .Some(line) { a.tail.note(line) }
+    if !open && a.err.rest() is .Some(bytes) { a.tail.note(.Whole { bytes }) }
     open
 }
 
-/// Empties the app's pipes between requests, so a chatty app never blocks on a full one. Returns
-/// whether there was anything to read.
+/// Empties the app's pipes between requests, so a chatty app never blocks on a full one. An app that
+/// has ended is reaped here; the next request still learns how it went. Returns whether there was
+/// anything to read.
 fn App.drain(mut a: App) -> bool {
     let before = a.read
     read_out(mut a, 0)
-    while a.out.next() is .Some(line) { note(mut a.tail, line) }
+    while a.out.next() is .Some(line) { a.tail.note(line) }
     let _ = read_err(mut a, 0)
+    let _ended = std.sys.IoChild.try_wait(mut a.child) catch { std.sys.IoError { .. } => .None }
     a.read != before
 }
 
@@ -130,13 +157,20 @@ priv fn App.next(mut a: App, doing: str, wanted: std.json.Value -> bool) -> std.
     let deadline = std.sys.Clock.now() + to_ns(a.timeout)
     while true {
         while a.out.next() is .Some(line) {
-            if message_of(line) is .Some(m) && wanted(m) { return m }
-            note(mut a.tail, line)
+            match line {
+                .Whole { bytes } => {
+                    if message_of(bytes) is .Some(m) && wanted(m) { return m }
+                    a.tail.note(line)
+                }
+                .Cut { .. } => fail Problem {
+                    code: "protocol_error", message: "the app wrote a line of more than $MAX_REPLY bytes to its stdout; killed it"
+                }
+            }
         }
         if !a.out_open {
-            if a.out.rest() is .Some(line) {
-                if message_of(line) is .Some(m) && wanted(m) { return m }
-                note(mut a.tail, line)
+            if a.out.rest() is .Some(bytes) {
+                if message_of(bytes) is .Some(m) && wanted(m) { return m }
+                a.tail.note(.Whole { bytes })
             }
             fail a.exited()
         }
@@ -173,7 +207,7 @@ priv fn App.exited(mut a: App) -> Problem needs { std.sys.Clock } {
     let deadline = std.sys.Clock.now() + SECOND_NS
     while read_err(mut a, TICK_NS) && std.sys.Clock.now() < deadline {}
     let message = "the app ${show_exit(status)}"
-    while a.tail.pop_front() is .Some(line) { message.push("\n  | $line") }
+    while a.tail.lines.pop_front() is .Some(line) { message.push("\n  | $line") }
     Problem { code: "app_exited", message }
 }
 
@@ -209,13 +243,17 @@ priv fn signal_name(number: u8) -> str {
     }
 }
 
-/// Sends one request and returns the reply without its `seq`. After a `Problem` the app is gone or
-/// stuck, and all that is left to do is kill it.
+/// Sends one request and returns the reply without its `seq`. After a `Problem` the app is gone, stuck
+/// or not making sense, and all that is left to do is kill it.
 fn App.request(mut a: App, req: std.json.Value) -> std.json.Value needs { std.sys.Clock } fails { Problem } {
     a.seq += 1
     let seq = a.seq
     let doing = "answer ${text_at(req, "op")}"
     let line = std.bytes.of_str(with_seq(req, .Some(seq)).encode())
+    if line.len() > MAX_REQUEST {
+        // Not the app's fault, so it stays.
+        return Problem { code: "bad_request", message: "a request can be at most $MAX_REQUEST bytes long" }.reply()
+    }
     line.push('\n')
     let deadline = std.sys.Clock.now() + to_ns(a.timeout)
     let sent: u64 = 0
@@ -232,15 +270,18 @@ fn App.request(mut a: App, req: std.json.Value) -> std.json.Value needs { std.sy
             }
         }
     }
-    let reply = a.next(doing) { m => (u64_at(m, "seq") ?? 0) == seq && m.get_view("ok").is_some() }?
-    with_seq(reply, .None)
+    let reply = a.next(doing) { m => u64_at(m, "seq") == .Some(seq) }?
+    with_seq(checked_reply(reply, "the app")?, .None)
 }
 
 /// Asks the app to leave. A non-zero status is a failure even if every step passed.
 fn App.stop(mut a: App) needs { std.sys.Clock } fails { Problem } {
     let quit = std.json.object()
     quit.push("op", str_value("quit"))
-    let _ = a.request(quit.finish())?
+    let reply = a.request(quit.finish())?
+    if !bool_at(reply, "ok") {
+        fail Problem { code: "protocol_error", message: "the app refused to quit; killed it\n${show_error(error_of(reply))}" }
+    }
     let exit = std.sys.IoChild.wait_within(mut a.child, to_ns(a.timeout)) catch { std.sys.IoError { .. } => .None }
     match exit {
         .Some(.Code { code: 0 }) => {}

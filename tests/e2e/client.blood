@@ -118,6 +118,35 @@ priv fn endpoint_tests(mut r: Report, tcp: bool)
         same(at(parsed(replies[2])?, ["ok"])?.encode(), "true")?
     } }?
 
+    r.test("$kind: a quit that makes no sense does not end the session") { plain => try {
+        let s = if tcp { plain.over_tcp() } else { plain.clone() }
+        s.ok(["launch", s.program("fake_app"), "--arg", "tree"])?
+        let bad = [
+            r#"{"op": "quit", "force": true}"#, r#"{"op": "tree", "op": "quit"}"#
+            r#"{"op": "quit", "seq": "1"}"#, r#"{"op": "quit", "seq": null}"#
+        ]
+        let replies = s.converse("${std.text.join(bad.to_vec(), "\n")}\n$TREE_STEP", 5, .None) catch {
+            std.sys.IoError { kind, path } => fail Failed { why: "$path: ${kind.message()}" }
+            e => fail e
+        }
+        check(replies.len() == 5, "wanted 5 replies, got ${replies.len()}")?
+        for i in 0..4u64 { same(at(parsed(replies[i])?, ["error", "code"])?.encode(), "\"bad_request\"")? }
+        same(at(parsed(replies[4])?, ["ok"])?.encode(), "true")?
+        s.ok(["stop"])?
+    } }?
+
+    r.test("$kind: a request that is too long is refused and the session goes on") { plain => try {
+        let s = if tcp { plain.over_tcp() } else { plain.clone() }
+        s.ok(["launch", s.program("fake_app"), "--arg", "tree"])?
+        let replies = s.converse("${std.text.repeat("x", 9_000_000)}\n$TREE_STEP", 2, .None) catch {
+            std.sys.IoError { kind, path } => fail Failed { why: "$path: ${kind.message()}" }
+            e => fail e
+        }
+        check(replies.len() == 2, "wanted 2 replies, got ${replies.len()}")?
+        has(replies[0], "at most 8388608 bytes")?
+        same(at(parsed(replies[1])?, ["ok"])?.encode(), "true")?
+    } }?
+
     r.test("$kind: a long crash report arrives whole") { plain => try {
         let s = if tcp { plain.over_tcp() } else { plain.clone() }
         s.ok(["launch", s.program("fake_app"), "--arg", "rant"])?
@@ -229,6 +258,64 @@ fn client_tests(mut r: Report, root: str)
         has(out, "failed: 1 of 1 steps")?
     } }?
 
+    r.test("client: a malformed reply fails the run and the session") { s => try {
+        let app = s.program("fake_app")
+        for body in [
+            r#""tree":[]"#, r#""ok":"true""#, r#""ok":1"#, r#""ok":null"#, r#""ok":false"#, r#""ok":false,"error":null"#
+            r#""ok":false,"error":"no""#, r#""ok":false,"error":{"code":"x"}"#, r#""ok":false,"error":{"message":"x"}"#
+            r#""ok":true,"error":{"code":"no_match","message":"x"}"#, r#""ok":false,"ok":true"#
+        ] {
+            let out = s.run_fake(3, "recite", ["--arg", body.clone()])?
+            has(out, "protocol_error")?
+            has(out, "failed: 0 of 1 steps")?
+            let report = parsed(s.run_fake(3, "recite", ["--arg", body.clone(), "--json"])?)?
+            same(at(report, ["ok"])?.encode(), "false")?
+            same(at(report, ["passed"])?.encode(), "0")?
+            s.ok(["launch", app.clone(), "--arg", "recite", "--arg", body.clone()])?
+            has(s.refused(3, ["tree"])?, "protocol_error")?
+        }
+        // The same app is fine when it makes sense.
+        s.run_fake(1, "recite", ["--arg", r#""ok":false,"error":{"code":"no_match","message":"x"}"#])?
+        has(s.run_fake(0, "recite", ["--arg", r#""ok":true"#])?, "passed: 1 of 1 steps")?
+    } }?
+
+    r.test("client: an app that refuses to quit fails the run") { s => try {
+        let out = s.run_fake(3, "refuse-quit", [])?
+        has(out, "the app refused to quit")?
+        has(out, "busy: still saving")?
+        has(out, "failed: 1 of 1 steps")?
+        same(at(parsed(s.run_fake(3, "refuse-quit", ["--json"])?)?, ["ok"])?.encode(), "false")?
+        s.ok(["launch", s.program("fake_app"), "--arg", "refuse-quit"])?
+        has(s.refused(3, ["stop"])?, "the app refused to quit")?
+        has(s.refused(3, ["stop"])?, "no_session")?
+    } }?
+
+    r.test("client: endless lines are cut off") { s => try {
+        has(s.run_fake(3, "long-line", [])?, "a line of more than 8388608 bytes")?
+        let out = s.run_fake(3, "long-stderr", [])?
+        has(out, "exited with status 7")?
+        has(out, "(line cut after 1048576 bytes)\n")?
+        has(out, "| last words")?
+        s.ok(["launch", s.program("fake_app"), "--arg", "long-stderr"])?
+        has(s.refused(3, ["tree"])?, "| last words")?
+    } }?
+
+    r.test("client: an app that ends on its own is reaped and reported") { s => try {
+        s.ok(["launch", s.program("fake_app"), "--arg", "leave"])?
+        let written = s.read("pid")?
+        let pid = std.num.parse_u64(written) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+        check(pid > 0, "the app wrote no pid")?
+        // Windows has no zombies. There a process can be looked up for as long as its parent holds on to it.
+        if !(std.os.target() is .Windows) {
+            for _i in 0..100u64 {
+                if !is_alive(pid) { break }
+                std.time.sleep(std.time.millis(50))
+            }
+            check(!is_alive(pid), "process $pid is still there")?
+        }
+        has(s.refused(3, ["tree"])?, "exited with status 7")?
+    } }?
+
     r.test("client: two sessions cannot record to one file") { s => try {
         let app = s.program("counter")
         for i in 0..10u64 {
@@ -292,6 +379,9 @@ fn client_tests(mut r: Report, root: str)
             "", "[]", "{}", r#"{"stagehand": 2, "steps": [{"op": "tree"}]}"#, r#"{"stagehand": 1, "steps": []}"#
             r#"{"stagehand": 1, "steps": [{"op": "quit"}]}"#, r#"{"stagehand": 1, "steps": [{"op": []}]}"#
             r#"{"stagehand": 1, "steps": [{"op": "tree"}], "extra": 1}"#
+            r#"{"stagehand": 1, "steps": [{"op": "expect", "text": "x"}], "steps": [{"op": "tree"}]}"#
+            r#"{"stagehand": 1, "steps": [{"op": "click", "name": "a", "name": "b"}]}"#
+            r#"{"stagehand": 1, "steps": [{"op": "click", "role": "button", "name": null}]}"#
         ] {
             let path = s.write("bad.json", text)?
             has(s.refused(2, ["run", app.clone(), path, "--arg", "must-not-start"])?, "bad_request")?

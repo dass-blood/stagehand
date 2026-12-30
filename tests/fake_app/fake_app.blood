@@ -39,6 +39,18 @@ priv fn agree(noise: [str], more: str) needs { std.sys.Stdio } fails { std.sys.I
     }
 }
 
+/// Answers every request with `body` after the `seq`, and agrees to `quit`.
+priv fn recite(body: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let input = Input {}
+    while input.next()? is .Some(line) {
+        let req = std.json.Value.parse(line) catch { std.json.Bad { .. } => .Null }
+        let seq = if req.get_view("seq") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+        let quit = req.get_view("op") is .Some(op) && op.as_str() == .Some("quit")
+        say("{\"seq\":$seq,${if quit { "\"ok\":true" } else { body }}}")?
+        if quit { return }
+    }
+}
+
 priv fn play(mode: str) -> u8
     needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let input = Input {}
@@ -94,6 +106,41 @@ priv fn play(mode: str) -> u8
         "tree" => {
             say(READY)?
             agree([], r#","tree":[]"#)?
+        }
+        "recite" => {
+            say(READY)?
+            recite(std.sys.Env.arg(1) ?? "")?
+        }
+        "refuse-quit" => {
+            say(READY)?
+            while input.next()? is .Some(line) {
+                let seq = std.json.Cursor.new(std.bytes.of_str(line)).u64_or("seq", 0) ?? 0
+                if line.contains("\"quit\"") {
+                    say("{\"seq\":$seq,\"ok\":false,\"error\":{\"code\":\"busy\",\"message\":\"still saving\"}}")?
+                    return 0
+                }
+                say("{\"seq\":$seq,\"ok\":true}")?
+            }
+        }
+        // Lines longer than the client takes.
+        "long-line" => {
+            say(READY)?
+            let _ = input.next()?
+            say(std.text.repeat("x", 9_000_000))?
+            hang()
+        }
+        "long-stderr" => {
+            say(READY)?
+            let _ = input.next()?
+            std.sys.Stdio.eprintln(std.text.repeat("x", 9_000_000))
+            std.sys.Stdio.eprintln("last words")
+            return 7
+        }
+        // Ends without being asked anything.
+        "leave" => {
+            std.sys.write_text("pid", "${std.sys.Process.pid()}")?
+            say(READY)?
+            return 7
         }
         "must-not-start" => std.sys.write_text("started", "")?
         _ => {

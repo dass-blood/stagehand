@@ -5,11 +5,13 @@ const EXIT_FAILED: u8 = 1
 const EXIT_USAGE: u8 = 2
 const EXIT_APP: u8 = 3
 
+/// The exit status for a reply. Only one that clearly says so counts as success.
 fn exit_code(reply: std.json.Value) -> u8 {
-    let .Some(error) = reply.get_view("error") else { return 0 }
-    match text_at(error, "code") {
+    if reply_fault(reply).is_some() { return EXIT_APP }
+    if bool_at(reply, "ok") { return 0 }
+    match text_at(error_of(reply), "code") {
         "bad_request" => EXIT_USAGE
-        "app_exited" | "timeout" | "no_session" | "launch_failed" => EXIT_APP
+        "app_exited" | "timeout" | "no_session" | "launch_failed" | "protocol_error" => EXIT_APP
         _ => EXIT_FAILED
     }
 }

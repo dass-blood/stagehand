@@ -7,6 +7,8 @@ const PRIVATE_DIR: u32 = 448 // 0700
 const KIND_BITS: u16 = 61440 // S_IFMT
 const KIND_DIR: u16 = 16384 // S_IFDIR
 const KIND_LINK: u16 = 40960 // S_IFLNK
+/// The longest line a session sends. More than `MAX_REPLY`, since a crash report quotes the app.
+const MAX_ANSWER: u64 = 16_777_216
 /// What a session's own files end in.
 const SESSION_FILES: [str; 4] = [".sock", ".port", ".lock", ".log"]
 /// How long a client may take to send its whole token.
@@ -220,14 +222,28 @@ priv fn Broker.keep_step(mut b: Broker, req: std.json.Value) needs { std.sys.Fs,
     b.recorded = text
 }
 
+/// What is wrong with a `quit`. It ends the session for everyone, so it has to be meant.
+fn quit_fault(req: std.json.Value) -> Option<str> {
+    if req is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if keys[i] == "seq" && u64_at(req, "seq").is_none() { return .Some("seq must be a whole number") }
+            if keys[i] != "op" && keys[i] != "seq" { return .Some("quit takes no key '${keys[i]}'") }
+        }
+    }
+    .None
+}
+
 /// Answers one request line. The flag is true when the session is over.
 priv fn answer(mut b: Broker, line: Vec<u8>) -> (std.json.Value, bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let req = std.json.decode_value_bytes(line, std.json.MAX_VALUE_DEPTH) catch { std.json.Bad { .. } => .Null }
     if !req.is_object() {
         return (Problem { code: "bad_request", message: "a request is one JSON object per line" }.reply(), false)
     }
+    if request_fault(req) is .Some(why) { return (Problem { code: "bad_request", message: why }.reply(), false) }
     let op = text_at(req, "op")
     if op == "quit" {
+        // The app never sees this one as it was sent, so its keys are checked here.
+        if quit_fault(req) is .Some(why) { return (Problem { code: "bad_request", message: why }.reply(), false) }
         return try { b.app.stop()?; (done_reply(), true) } catch { p => (p.reply(), true) }
     }
     let reply = b.app.request(req) catch { p => return (p.reply(), true) }
@@ -270,15 +286,22 @@ priv fn ct_eq_bytes(a: [u8], b: [u8]) -> bool {
 /// Serves one client until it hangs up, goes quiet for too long, or ends the session.
 priv fn serve_client(mut b: Broker, client: std.os.Fd) -> Woke
     needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
-    let lines = Lines {}
+    let lines = Lines { limit: MAX_REQUEST }
     let known = b.token.is_none()
     let token_by = std.sys.Clock.now() + TOKEN_NS
     let open = true
     while true {
         let next = lines.next()
         // The last line may lack its newline.
-        if next is .None && !open { next = lines.rest() }
-        if move next is .Some(line) {
+        if next is .None && !open && lines.rest() is .Some(bytes) { next = .Some(.Whole { bytes }) }
+        if move next is .Some(got) {
+            let .Whole { bytes: line } = move got else {
+                if !known { return .Late }
+                let why = "a request can be at most $MAX_REQUEST bytes long"
+                let woke = send_line(mut b, client, Problem { code: "bad_request", message: why }.reply().encode())?
+                if !(woke is .Ready) { return woke }
+                continue
+            }
             if !known {
                 known = ct_eq_bytes(line, std.bytes.of_str(b.token.clone() ?? ""))
                 if !known { return .Late }
@@ -501,10 +524,12 @@ fn launch(o: Launch) -> std.json.Value
         own_group: false, reset_sigpipe: true, detached: true
     })?
     defer let_go(move child)
-    let lines = Lines {}
+    let lines = Lines { limit: MAX_ANSWER }
     while true {
         if lines.next() is .Some(line) {
-            return std.json.Value.parse_bytes(line) catch { std.json.Bad { .. } => break }
+            let .Whole { bytes } = move line else { break }
+            let reply = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => break }
+            return checked_reply(reply, "the session broker")?
         }
         let got = std.sys.IoChild.read_stdout_some(mut child, mut lines.buf) catch { std.sys.IoError { .. } => 0 }
         if got == 0 { break }
@@ -523,14 +548,19 @@ fn ask(session: str, req: std.json.Value) -> std.json.Value
     }
     defer std.sys.Net.close_quiet(move sock)
     let ended = Problem { code: "no_session", message: "session '$session' ended without answering" }
-    let lines = Lines {}
+    let lines = Lines { limit: MAX_ANSWER }
     try {
         if is_foreign(sock)? {
             fail Problem { code: "no_session", message: "session '$session' belongs to another user" }
         }
         std.sys.Net.send(sock, "$greeting${req.encode()}\n")?
         while std.sys.Net.recv(sock, mut lines.buf)? > 0 {
-            if lines.next() is .Some(line) { return std.json.decode_value_bytes(line, std.json.MAX_VALUE_DEPTH)? }
+            if lines.next() is .Some(line) {
+                let .Whole { bytes } = move line else {
+                    fail Problem { code: "protocol_error", message: "session '$session' sent a reply of more than $MAX_ANSWER bytes" }
+                }
+                return checked_reply(std.json.decode_value_bytes(bytes, std.json.MAX_VALUE_DEPTH)?, "session '$session'")?
+            }
         }
     } catch {
         std.sys.IoError { .. } | std.json.Bad { .. } => fail ended

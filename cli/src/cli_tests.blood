@@ -90,11 +90,11 @@ test "exit status follows the error code" {
 }
 
 test "lines are split wherever the reads fall" {
-    let l = Lines {}
+    let l = Lines { limit: 100 }
     let got: Vec<str> = []
     for piece in ["on", "e\n\ntwo\nth", "ree", "\nend"] {
         l.buf.push_str(piece)
-        while l.next() is .Some(line) { got.push(std.text.from_utf8_lossy(line)) }
+        while l.next() is .Some(.Whole { bytes }) { got.push(std.text.from_utf8_lossy(bytes)) }
     }
     assert got == ["one", "", "two", "three"]
     assert l.rest() == .Some(std.bytes.of_str("end"))
@@ -104,6 +104,83 @@ test "lines are split wherever the reads fall" {
 test "session names cannot leave the directory" {
     for name in ["default", "a.b-c_1", "été"] { assert is_session_name(name) }
     for name in ["", ".hidden", "../x", "a/b", "a b"] { assert !is_session_name(name) }
+}
+
+test "a line over the limit is cut and the next one is whole" {
+    for step in [1u64, 3, 100] {
+        let l = Lines { limit: 4 }
+        let got: Vec<str> = []
+        let text = "abcd\nabcdef\nxy\n0123456789\n\nz"
+        let at: u64 = 0
+        while at < text.len() {
+            let end = std.num.min(at + step, text.len())
+            l.buf.push_str(text[at..end])
+            at = end
+            while l.next() is .Some(line) {
+                got.push(match line {
+                    .Whole { bytes } => std.text.from_utf8_lossy(bytes)
+                    .Cut { start } => "${std.text.from_utf8_lossy(start)}~"
+                })
+            }
+        }
+        assert got == ["abcd", "abcd~", "xy", "0123~", ""]
+        assert l.rest() == .Some(std.bytes.of_str("z"))
+    }
+}
+
+test "a stream without newlines does not pile up" {
+    let l = Lines { limit: 1000 }
+    let cuts: u64 = 0
+    for _i in 0..1000u64 {
+        l.buf.push_str(std.text.repeat("x", 100))
+        while l.next() is .Some(_) { cuts += 1 }
+        assert l.buf.len() <= 1000
+    }
+    assert cuts == 1
+    assert l.rest().is_none()
+}
+
+test "the app's last lines are bounded in number and size" {
+    let t = Tail {}
+    for i in 0..100u64 { t.note(.Whole { bytes: std.bytes.of_str("$i") }) }
+    assert t.lines.len() == TAIL
+    for _i in 0..3u64 {
+        t.note(.Cut { start: std.bytes.of_str(std.text.repeat("x", MAX_TAIL_LINE)) })
+        t.note(.Whole { bytes: std.bytes.of_str("last words") })
+    }
+    // The newest long line, and what came after it. A second long one would be too much.
+    assert t.size <= MAX_TAIL && t.lines.len() == 3
+}
+
+priv fn fault(reply: str) -> str fails { std.json.Bad } { reply_fault(std.json.Value.parse(reply)?) ?? "" }
+
+test "a reply says in one way only whether the request worked" {
+    assert fault(r#"{"ok":true}"#)? == ""
+    assert fault(r#"{"ok":true,"tree":[]}"#)? == ""
+    assert fault(r#"{"ok":false,"error":{"code":"no_match","message":""}}"#)? == ""
+    for bad in [
+        "[]", "null", "{}", r#"{"ok":"true"}"#, r#"{"ok":1}"#, r#"{"ok":null}"#, r#"{"ok":false}"#
+        r#"{"ok":false,"error":null}"#, r#"{"ok":false,"error":"no"}"#, r#"{"ok":false,"error":{}}"#
+        r#"{"ok":false,"error":{"code":"","message":"x"}}"#, r#"{"ok":false,"error":{"code":"x","message":1}}"#
+        r#"{"ok":true,"error":{"code":"x","message":"x"}}"#, r#"{"ok":true,"error":null}"#, r#"{"ok":false,"ok":true}"#
+    ] {
+        assert fault(bad)? != ""
+        assert exit_code(std.json.Value.parse(bad)?) == EXIT_APP
+        let sent = try checked_reply(std.json.Value.parse(bad)?, "it")
+        assert sent is .Err(_)
+        if sent is .Err(p) { assert p.code == "protocol_error" }
+    }
+}
+
+test "a scenario that says two things at once is refused" {
+    assert refusal(r#"{"stagehand": 1, "steps": [{"op": "expect", "text": "x"}], "steps": [{"op": "tree"}]}"#) == "s.json: key 'steps' is there twice in one object"
+    assert refusal(r#"{"stagehand": 1, "steps": [{"op": "click", "name": "a", "name": "b"}]}"#) == "s.json: key 'name' is there twice in one object"
+    assert refusal(r#"{"stagehand": 1, "steps": [{"op": "tree"}, {"op": "click", "role": "button", "name": null}]}"#) == "s.json: step 2: key 'name' is null; give it a value or leave it out"
+}
+
+test "a quit has to be a plain one" {
+    for good in [r#"{"op":"quit"}"#, r#"{"op":"quit","seq":3}"#] { assert quit_fault(std.json.Value.parse(good)?).is_none() }
+    for bad in [r#"{"op":"quit","seq":"3"}"#, r#"{"op":"quit","name":"Quit"}"#] { assert quit_fault(std.json.Value.parse(bad)?).is_some() }
 }
 
 test "a session directory has to be our own and closed" {

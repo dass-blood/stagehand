@@ -12,6 +12,7 @@ fn parse_scenario(path: str, text: [u8]) -> Vec<std.json.Value> fails { Problem 
     let doc = std.json.decode_value_bytes(text, std.json.MAX_VALUE_DEPTH) catch {
         bad => fail Problem { code: "bad_request", message: "$path is not JSON: ${bad.format_in(text)}" }
     }
+    if repeated_key(doc) is .Some(key) { fail refuse(path, "key '$key' is there twice in one object") }
     if u64_at(doc, "stagehand") != .Some(SCENARIO_VERSION) {
         fail refuse(path, "expected an object with \"stagehand\": $SCENARIO_VERSION")
     }
@@ -28,6 +29,7 @@ fn parse_scenario(path: str, text: [u8]) -> Vec<std.json.Value> fails { Problem 
                 fail refuse(path, "step ${i + 1} needs an op: ${std.text.join(STEP_OPS.to_vec(), ", ")}")
             }
             if step.get_view("seq").is_some() { fail refuse(path, "step ${i + 1} must not set seq") }
+            if request_fault(step) is .Some(why) { fail refuse(path, "step ${i + 1}: $why") }
             steps.push(step.clone())
         }
     }
@@ -108,14 +110,16 @@ fn run(program: str, args: Vec<str>, timeout: f64, path: str, json: bool) -> u8
             .Some(reply)
         }
     }
-    let code: u8 = if failed is .Some(reply) { exit_code(reply) } else { 0 }
+    // Every step has to be accounted for, whatever the last reply said.
+    let ok = failed is .None && report.passed == steps.len()
+    let code: u8 = if ok { 0 } else if failed is .Some(reply) { std.num.max(exit_code(reply), EXIT_FAILED) } else { EXIT_FAILED }
     if !json {
-        let verdict = if code == 0 { "passed" } else { "failed" }
+        let verdict = if ok { "passed" } else { "failed" }
         say("$verdict: ${report.passed} of ${steps.len()} steps, $path")?
         return code
     }
     let summary = std.json.object()
-    summary.push("ok", .Bool { value: code == 0 })
+    summary.push("ok", .Bool { value: ok })
     summary.push("scenario", str_value(path))
     summary.push("passed", std.json.Value.from_u64(report.passed))
     summary.push("total", std.json.Value.from_u64(steps.len()))

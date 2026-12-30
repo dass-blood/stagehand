@@ -54,29 +54,110 @@ fn with_seq(v: std.json.Value, seq: Option<u64>) -> std.json.Value {
     out.finish()
 }
 
-/// Splits a byte stream into lines as it arrives.
+/// The first key that an object in `v` has twice. A decoder keeps only one of the two values, and
+/// nobody can say which one was meant.
+fn repeated_key(v: std.json.Value) -> Option<str> {
+    match v {
+        .Object { keys, values } => {
+            let seen = Set.new<str>()
+            for i in 0..keys.len() {
+                if !seen.insert(keys[i].clone()) { return .Some(keys[i].clone()) }
+                if repeated_key(values[i]) is .Some(key) { return .Some(key) }
+            }
+            .None
+        }
+        .List { items } => {
+            for i in 0..items.len() { if repeated_key(items[i]) is .Some(key) { return .Some(key) } }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// What is wrong with a request, whatever its op. A key set to null would count as left out, and a
+/// selector would then match more than it says.
+fn request_fault(req: std.json.Value) -> Option<str> {
+    if repeated_key(req) is .Some(key) { return .Some("key '$key' is there twice") }
+    if req is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if values[i].is_null() { return .Some("key '${keys[i]}' is null; give it a value or leave it out") }
+        }
+    }
+    .None
+}
+
+/// Why `reply` does not follow the protocol, if it does not. It has to say in one way only whether the
+/// request worked: `ok` true and no error, or `ok` false and an error with a code and a message.
+fn reply_fault(reply: std.json.Value) -> Option<str> {
+    if !reply.is_object() { return .Some("it is not an object") }
+    if reply is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            for j in 0..i { if keys[i] == keys[j] { return .Some("key '${keys[i]}' is there twice") } }
+        }
+    }
+    let .Some(flag) = reply.get_view("ok") else { return .Some("it has no \"ok\"") }
+    let .Some(ok) = flag.as_bool() else { return .Some("\"ok\" is not true or false") }
+    let .Some(error) = reply.get_view("error") else {
+        return if ok { .None } else { .Some("\"ok\" is false, but there is no error") }
+    }
+    if ok { return .Some("\"ok\" is true, but there is an error") }
+    let has_message = error.get_view("message") is .Some(m) && m.is_str()
+    if text_at(error, "code").is_empty() || !has_message { return .Some("the error lacks a code or a message") }
+    .None
+}
+
+/// `reply`, if it follows the protocol. Everything that acts on a reply goes through here first.
+fn checked_reply(reply: std.json.Value, sender: str) -> std.json.Value fails { Problem } {
+    let .Some(why) = reply_fault(reply) else { return reply.clone() }
+    fail Problem { code: "protocol_error", message: "$sender sent a malformed reply: $why" }
+}
+
+/// One line of a stream, without its newline.
+enum Line {
+    Whole { bytes: Vec<u8> }
+    /// The start of a line that went over the limit. The rest is thrown away.
+    Cut { start: Vec<u8> }
+}
+
+/// Splits a byte stream into lines as it arrives, keeping at most `limit` bytes of each.
 struct Lines {
+    limit: u64
     priv buf: std.bytes.Bytes = std.bytes.Bytes.new()
     /// Where the next line starts.
     priv from: u64 = 0
     /// How far the search for its end has come.
     priv seen: u64 = 0
+    /// The current line has been cut, and its end is still to come.
+    priv cut: bool = false
 }
 
-/// The next whole line, without its newline.
-fn Lines.next(mut l: Lines) -> Option<Vec<u8>> {
-    let end = l.buf.len()
-    let at = std.bytes.find_byte(l.buf.view_of(), l.seen, end, '\n')
-    if at == end {
-        l.buf.consume(l.from)
-        l.from = 0
-        l.seen = l.buf.len()
-        return .None
+/// The next line, once all of it is there or it is over the limit.
+fn Lines.next(mut l: Lines) -> Option<Line> {
+    while true {
+        let end = l.buf.len()
+        let at = std.bytes.find_byte(l.buf.view_of(), l.seen, end, '\n')
+        let whole = at < end
+        let long = at - l.from > l.limit
+        let skip = l.cut
+        if !whole && !long && !skip {
+            l.buf.consume(l.from)
+            l.from = 0
+            l.seen = l.buf.len()
+            return .None
+        }
+        let bytes = l.buf.view_of()[l.from..(if long { l.from + l.limit } else { at })].to_vec()
+        if whole {
+            l.from = at + 1
+        } else {
+            l.buf.clear()
+            l.from = 0
+        }
+        l.seen = l.from
+        l.cut = !whole
+        if !skip { return .Some(if long { .Cut { start: bytes } } else { .Whole { bytes } }) }
+        if !whole { return .None }
     }
-    let line = l.buf.view_of()[l.from..at].to_vec()
-    l.from = at + 1
-    l.seen = at + 1
-    .Some(line)
+    .None
 }
 
 /// What follows the last newline, once the stream has ended and `next` has nothing more.
