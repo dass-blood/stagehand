@@ -11,6 +11,9 @@ priv fn Stage.run_fake(s: Stage, status: u8, mode: str, more: [str]) -> str
     s.refused(status, args)?
 }
 
+/// Where a session keeps the file with this ending.
+priv fn Stage.kept(s: Stage, name: str) -> str { std.path.join(s.run_dir, name) }
+
 priv fn is_alive(pid: u64) -> bool needs { std.sys.Process } {
     std.sys.Process.kill(pid, 0) catch { std.os.Errno { .. } => return false }
     true
@@ -124,6 +127,50 @@ priv fn endpoint_tests(mut r: Report, tcp: bool)
     } }?
 }
 
+/// Who can write to the session directory can take a session over, so it is checked wherever its path
+/// came from.
+priv fn dir_tests(mut r: Report)
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    for xdg in [false, true] {
+        let kind = if xdg { "XDG_RUNTIME_DIR" } else { "STAGEHAND_DIR" }
+
+        r.test("client: $kind has to be private") { plain => try {
+            let s = if xdg { Stage { xdg: true, run_dir: plain.path("stagehand"), ..plain.clone() } } else { plain.clone() }
+            let launch = ["launch", s.program("fake_app"), "--arg", "tree"]
+            io(try std.sys.Fs.create_dir_mode(s.run_dir, 448))?
+            let dir = std.sys.Fs.open(s.run_dir, .Read) catch { e => fail Failed { why: "$e" } }
+            defer std.sys.Fs.close_quiet(move dir)
+            for mode in [511u32, 493, 480, 449] {
+                io(try std.sys.set_file_mode(dir, mode))?
+                has(s.refused(3, launch)?, "is open to other users")?
+                has(s.refused(3, ["tree"])?, "is open to other users")?
+            }
+            check(io(try std.sys.Fs.list(s.run_dir))?.is_empty(), "a refused launch left files behind")?
+            io(try std.sys.set_file_mode(dir, 448))?
+            s.ok(launch)?
+            s.ok(["stop"])?
+        } }?
+
+        r.test("client: $kind has to be a directory") { plain => try {
+            let s = if xdg { Stage { xdg: true, run_dir: plain.path("stagehand"), ..plain.clone() } } else { plain.clone() }
+            let launch = ["launch", s.program("fake_app"), "--arg", "tree"]
+            io(try std.sys.write_text(s.run_dir, ""))?
+            has(s.refused(3, launch)?, "is not a directory")?
+            io(try std.sys.Fs.remove(s.run_dir))?
+            io(try std.sys.Fs.create_dir_mode(s.path("real"), 448))?
+            io(try std.sys.Fs.symlink(s.path("real"), s.run_dir))?
+            has(s.refused(3, launch)?, "is a symbolic link")?
+        } }?
+    }
+
+    r.test("client: another user's session directory is refused") { plain => try {
+        // Every system has this one, and it is root's.
+        let s = Stage { run_dir: "/usr", ..plain.clone() }
+        let out = s.refused(3, ["launch", s.program("fake_app"), "--arg", "tree"])?
+        has(out, if std.os.current_euid() == .Some(0) { "is open to other users" } else { "belongs to another user" })?
+    } }?
+}
+
 fn client_tests(mut r: Report, root: str)
     needs {
         std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Unix
@@ -181,6 +228,58 @@ fn client_tests(mut r: Report, root: str)
         has(out, "exited with status 1")?
         has(out, "failed: 1 of 1 steps")?
     } }?
+
+    r.test("client: two sessions cannot record to one file") { s => try {
+        let app = s.program("counter")
+        for i in 0..10u64 {
+            let file = "race-$i.json"
+            let (a, b) = s.race(["launch", app.clone(), "-s", "a", "--record", file.clone()], ["launch", app.clone(), "-s", "b", "--record", file.clone()])?
+            check(a != b, "wanted one of two launches to succeed, got $a and $b")?
+            let winner = if a { "a" } else { "b" }
+            s.ok(["click", "-s", winner.clone(), "--name", "Add one"])?
+            s.ok(["stop", "-s", winner])?
+            same(parsed(s.read(file)?)?.encode(), r#"{"stagehand":1,"steps":[{"op":"click","name":"Add one"}]}"#)?
+        }
+    } }?
+
+    r.test("client: a recording stays with its session") { s => try {
+        let app = s.program("counter")
+        s.ok(["launch", app.clone(), "-s", "a", "--record", "one.json"])?
+        if !(std.os.target() is .Windows) {
+            let mode = io(try std.sys.Fs.stat(s.path("one.json")))?.mode
+            check((mode & 511) == 384, "the recording has mode $mode")?
+        }
+        has(s.refused(2, ["launch", app.clone(), "-s", "b", "--record", "one.json"])?, "already exists")?
+        // An open file cannot always be renamed on Windows.
+        if std.os.target() is .Windows { return .Ok(()) }
+        io(try std.sys.Fs.rename(s.path("one.json"), s.path("moved.json")))?
+        s.ok(["launch", app, "-s", "b", "--record", "one.json"])?
+        s.ok(["click", "-s", "a", "--name", "Add one"])?
+        has(s.read("one.json")?, "\"steps\": []")?
+        has(s.read("moved.json")?, "Add one")?
+    } }?
+
+    r.test("client: a session's own files are not for recordings") { s => try {
+        for ending in ["sock", "port", "lock", "log", "LOG"] {
+            let args = ["launch", s.program("fake_app"), "--arg", "tree", "--record", s.kept("b.$ending")]
+            has(s.refused(2, args)?, "not recording there")?
+            check(!io(try std.sys.Fs.exists(s.kept("b.$ending")))?, "b.$ending was created")?
+        }
+        s.ok(["launch", s.program("fake_app"), "--arg", "tree", "--record", "b.log"])?
+    } }?
+
+    r.test("client: a second launch leaves the log alone") { s => try {
+        let launch = ["launch", s.program("fake_app"), "--arg", "tree"]
+        s.ok(launch)?
+        io(try std.sys.write_text(s.kept("default.log"), "from the first\n"))?
+        for _i in 0..3u64 { has(s.refused(3, launch)?, "already running")? }
+        same(s.read("run/default.log")?, "from the first\n")?
+        s.ok(["stop"])?
+        s.ok(launch)?
+        same(s.read("run/default.log")?, "")?
+    } }?
+
+    if !(std.os.target() is .Windows) { dir_tests(mut r)? }
 
     r.test("client: arguments reach the app") { s => try {
         s.ok(["launch", s.program("fake_app"), "--arg", "record-args", "--arg=--verbose", "--arg", "a b"])?

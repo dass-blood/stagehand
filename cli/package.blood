@@ -3,5 +3,7 @@ Package {
     version: "0.1.0"
     src: "src"
     entry: "stagehand.cli.main"
+    // For std.os.Libc, which tells who owns the session directory. No C code is built or linked.
+    ffi: Ffi {}
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Stdio]
 }

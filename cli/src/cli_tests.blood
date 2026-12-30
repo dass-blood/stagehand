@@ -105,3 +105,12 @@ test "session names cannot leave the directory" {
     for name in ["default", "a.b-c_1", "été"] { assert is_session_name(name) }
     for name in ["", ".hidden", "../x", "a/b", "a b"] { assert !is_session_name(name) }
 }
+
+test "a session directory has to be our own and closed" {
+    assert dir_fault(16384 + 448, 1000, 1000).is_none()
+    assert dir_fault(16384 + 448, 0, 1000) == .Some("belongs to another user")
+    assert dir_fault(16384 + 448, 1000, 0) == .Some("belongs to another user")
+    for open in [511u16, 493, 456, 449] { assert (dir_fault(16384 + open, 1000, 1000) ?? "").starts_with("is open to other users") }
+    assert dir_fault(32768 + 384, 1000, 1000) == .Some("is not a directory")
+    assert (dir_fault(40960 + 511, 1000, 1000) ?? "").starts_with("is a symbolic link")
+}

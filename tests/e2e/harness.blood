@@ -18,6 +18,8 @@ struct Stage {
     run_dir: str
     /// Run sessions over TCP where they would use a Unix socket.
     tcp: bool = false
+    /// Let the client find `run_dir` through `XDG_RUNTIME_DIR` instead of `STAGEHAND_DIR`.
+    xdg: bool = false
 }
 
 fn Stage.program(s: Stage, name: str) -> str { std.path.join(s.bin, exe(name)) }
@@ -30,9 +32,10 @@ fn Stage.over_tcp(s: Stage) -> Stage { Stage { tcp: true, ..s.clone() } }
 fn Stage.has_ports(s: Stage) -> bool { s.tcp || std.os.target() is .Windows }
 
 priv fn Stage.command(s: Stage, args: [str]) -> std.sys.Command needs { std.sys.Env } {
-    let env: Vec<str> = ["STAGEHAND_DIR=${s.run_dir}", "STAGEHAND_TCP=${if s.tcp { "1" } else { "0" }}"]
+    let env: Vec<str> = [if s.xdg { "XDG_RUNTIME_DIR=${s.dir}" } else { "STAGEHAND_DIR=${s.run_dir}" }, "STAGEHAND_TCP=${if s.tcp { "1" } else { "0" }}"]
     for (key, value) in std.sys.Env.vars() {
         if key.is_empty() || key.starts_with("=") || key.starts_with("STAGEHAND") { continue }
+        if s.xdg && key == "XDG_RUNTIME_DIR" { continue }
         if key == "DISPLAY" || key == "WAYLAND_DISPLAY" || key == "WAYLAND_SOCKET" { continue }
         env.push("$key=$value")
     }
@@ -62,6 +65,15 @@ fn Stage.at_once(s: Stage, count: u64, args: [str]) needs { std.sys.Env, std.sys
     let status = std.sys.IoChild.wait(move child) catch { e => fail Failed { why: "$e" } }
     check(status is .Code { code: 0 }, "stagehand ${shown(args)}: $status")?
     rest?
+}
+
+/// Runs two clients at the same moment. Returns whether each succeeded.
+fn Stage.race(s: Stage, one: [str], two: [str]) -> (bool, bool) needs { std.sys.Env, std.sys.Process } fails { Failed } {
+    let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }
+    let first = std.sys.spawn_io(s.command(one), quiet) catch { e => fail Failed { why: "$e" } }
+    let second = try s.cli(two)
+    let status = std.sys.IoChild.wait(move first) catch { e => fail Failed { why: "$e" } }
+    (status is .Code { code: 0 }, second?.status is .Code { code: 0 })
 }
 
 /// Runs the client, which has to exit with `status`, and returns all it printed.

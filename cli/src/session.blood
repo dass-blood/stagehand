@@ -4,6 +4,11 @@ namespace stagehand.cli
 
 const RECORDED_OPS: [str; 6] = ["click", "type", "key", "scroll", "expect", "advance"]
 const PRIVATE_DIR: u32 = 448 // 0700
+const KIND_BITS: u16 = 61440 // S_IFMT
+const KIND_DIR: u16 = 16384 // S_IFDIR
+const KIND_LINK: u16 = 40960 // S_IFLNK
+/// What a session's own files end in.
+const SESSION_FILES: [str; 4] = [".sock", ".port", ".lock", ".log"]
 /// How long a client may take to send its whole token.
 const TOKEN_NS: u64 = 1_000_000_000
 /// How often an idle broker empties the app's pipes, and how often while there is something in them.
@@ -12,37 +17,47 @@ const BUSY_NS: u64 = 5_000_000
 
 priv fn launch_failed(why: str) -> Problem { Problem { code: "launch_failed", message: why.clone() } }
 
-/// Where sockets, locks and logs live, created if missing. Another user could have made the one in the
-/// temp directory first, so it has to be closed to everyone else. Then being able to write to it
-/// shows it is ours, except for root, who can write anywhere and gets a parent only root can use.
+/// Why other users could get at a session kept in a directory with this `st_mode` and owner.
+fn dir_fault(mode: u16, owner: u32, me: u32) -> Option<str> {
+    let kind = mode & KIND_BITS
+    if kind == KIND_LINK { return .Some("is a symbolic link; use the directory it points to") }
+    if kind != KIND_DIR { return .Some("is not a directory") }
+    if owner != me { return .Some("belongs to another user") }
+    if (mode & 63) != 0 { return .Some("is open to other users; close it with chmod 700") }
+    .None
+}
+
+/// Where sockets, locks and logs live, created if missing. Whoever can write there can take a session
+/// over, so it has to be ours and closed to everyone else, wherever the path came from.
 ///
 /// Windows has no mode bits to check. There it is a directory in the user's own profile.
-priv fn session_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+priv fn session_dir() -> str needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem } {
     let windows = std.os.target() is .Windows
     let chosen = std.sys.Env.var_non_empty("STAGEHAND_DIR")
     let own = if windows { "LOCALAPPDATA" } else { "XDG_RUNTIME_DIR" }
     if chosen is .None && std.sys.Env.var_non_empty(own) is .Some(base) {
         chosen = .Some(std.path.join(base, "stagehand"))
     }
-    let shared = chosen is .None
-    if shared && windows { fail launch_failed("neither STAGEHAND_DIR nor LOCALAPPDATA is set") }
-    let uid = std.os.current_euid() ?? 0
-    let fallback = if uid == 0 { "/var/run/stagehand" } else { std.path.join(std.sys.temp_dir(), "stagehand-$uid") }
+    if chosen is .None && windows { fail launch_failed("neither STAGEHAND_DIR nor LOCALAPPDATA is set") }
+    let me = std.os.current_euid() ?? 0
+    let fallback = if me == 0 { "/var/run/stagehand" } else { std.path.join(std.sys.temp_dir(), "stagehand-$me") }
     let dir = chosen ?? fallback
+    // With a slash at the end, a symbolic link would look like the directory behind it.
+    while !windows && dir.len() > 1 && dir.ends_with("/") { dir = dir[0..dir.len() - 1].clone() }
     try {
         if std.path.parent_view(dir) is .Some(parent) && parent.len() > 0 { std.sys.Fs.make_dir_all(parent)? }
-        let made = try { std.sys.Fs.create_dir_mode(dir, PRIVATE_DIR)?; true } catch {
+        let _made = try { std.sys.Fs.create_dir_mode(dir, PRIVATE_DIR)?; true } catch {
             std.sys.IoError { kind: .Exists, .. } => false
             e => fail e
         }
-        if shared && !made {
-            let st = std.sys.Fs.stat(dir)?
-            if !(st.kind is .Dir) || (st.mode & 63) != 0 { fail launch_failed("$dir is open to other users") }
-        }
     } catch {
         std.sys.IoError { kind, .. } => fail launch_failed("cannot use $dir: ${kind.message()}")
-        p => fail p
     }
+    if windows { return dir }
+    let st = std.os.lstat(dir) catch {
+        std.os.Errno { code } => fail launch_failed("cannot use $dir: ${std.sys.io_of(code, dir).kind.message()}")
+    }
+    if dir_fault(std.sys.stat_mode(st), std.sys.stat_uid(st), me) is .Some(why) { fail launch_failed("$dir $why") }
     dir
 }
 
@@ -54,9 +69,96 @@ fn is_session_name(name: str) -> bool {
     true
 }
 
-priv fn session_path(name: str, suffix: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+priv fn session_path(name: str, suffix: str) -> str needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem } {
     if !is_session_name(name) { fail Problem { code: "bad_request", message: "bad session name: '$name'" } }
     std.path.join(session_dir()?, "$name$suffix")
+}
+
+// --- recordings ------------------------------------------------------------------------------
+
+/// The scenario file a session writes. It stays open, so the session keeps to the file it created even
+/// if another one takes its name.
+linear struct Recording {
+    priv fd: std.os.Fd
+    priv path: str
+}
+
+priv fn record_refused(why: str) -> Problem { Problem { code: "bad_request", message: why.clone() } }
+
+/// Whether `name` ends in `ending`, in any case: macOS and Windows take `A.LOG` for `a.log`.
+fn ends_like(name: str, ending: str) -> bool {
+    if name.len() < ending.len() { return false }
+    let at = name.len() - ending.len()
+    name.is_char_boundary(at) && std.text.eq_ignore_ascii_case(name[at..], ending)
+}
+
+/// Fails if `file` is there already, or is a name that some session keeps for itself. This only spares
+/// the app a start: `Recording.create` is what settles who gets the file.
+priv fn check_record_path(file: str) needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem } {
+    try {
+        for ending in SESSION_FILES {
+            if !ends_like(file, ending) { continue }
+            let parent = std.path.parent(file) ?? ""
+            let dir = std.path.resolve(if parent.is_empty() { "." } else { parent })?
+            if dir == std.path.resolve(session_dir()?)? {
+                fail record_refused("$file is a name for a session's own files; not recording there")
+            }
+        }
+        if std.sys.Fs.exists(file)? { fail record_refused("$file already exists; not recording over it") }
+    } catch {
+        std.sys.IoError { kind, .. } => fail record_refused("cannot record to $file: ${kind.message()}")
+        p => fail p
+    }
+}
+
+/// Creates `file` with no steps in it, readable by its owner alone. Of several sessions that try at the
+/// same moment, one succeeds.
+priv fn Recording.create(file: str) -> Recording needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .ReadWriteCreateNew, PRIVATE_FILE) catch {
+        std.sys.IoError { kind: .Exists, .. } => fail record_refused("$file already exists; not recording over it")
+        std.sys.IoError { kind, .. } => fail record_refused("cannot record to $file: ${kind.message()}")
+    }
+    let r = Recording { fd: move fd, path: file.clone() }
+    let _ = r.save([], "") catch {
+        std.sys.IoError { kind, .. } => {
+            r.discard()
+            fail record_refused("cannot record to $file: ${kind.message()}")
+        }
+    }
+    r
+}
+
+/// Writes `steps` over `before`, which is what the file holds, and returns the new text. If that fails,
+/// say because the disk is full, it puts `before` back.
+priv fn Recording.save(r: Recording, steps: Vec<std.json.Value>, before: str) -> str
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let text = scenario_text(steps)
+    overwrite(r.fd, text) catch {
+        e => {
+            overwrite(r.fd, before) catch { worse => log(worse) }
+            fail e
+        }
+    }
+    text
+}
+
+priv fn overwrite(fd: std.os.Fd, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.of_str(text)
+    let done: u64 = 0
+    while done < bytes.len() { done += std.sys.Fs.write_at(fd, done, bytes.view_of()[done..])? }
+    std.sys.Fs.truncate(fd, bytes.len())?
+}
+
+priv fn Recording.close(move r: Recording) needs { std.sys.Fs } {
+    let Recording { fd, .. } = move r
+    std.sys.Fs.close_quiet(move fd)
+}
+
+/// Gives up a recording that never got going.
+priv fn Recording.discard(move r: Recording) needs { std.sys.Fs, std.sys.Stdio } {
+    let Recording { fd, path, .. } = move r
+    std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.remove(path) catch { e => log(e) }
 }
 
 // --- the broker ------------------------------------------------------------------------------
@@ -67,10 +169,12 @@ linear struct Broker {
     priv poller: std.sys.Poller
     priv signals: view std.sys.SignalWatcher
     priv timeout_ns: u64
-    priv record: Option<str>
+    priv record: Option<Recording>
     /// What a client has to send before its first request, if anything.
     priv token: Option<str>
     priv steps: Vec<std.json.Value> = []
+    /// What the recording holds.
+    priv recorded: str = ""
     /// The reply that ended the session.
     priv last: Option<str> = .None
 }
@@ -103,8 +207,21 @@ priv fn wait_for(mut b: Broker, fd: std.os.Fd, interest: std.sys.InterestFlag, w
     .Late
 }
 
+/// Adds a step to the recording, if there is one.
+priv fn Broker.keep_step(mut b: Broker, req: std.json.Value) needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    if b.record.is_none() { return }
+    b.steps.push(with_seq(req, .None))
+    let .Some(file) = b.record else { return }
+    let text = file.save(b.steps, b.recorded) catch {
+        std.sys.IoError { kind, .. } => fail Problem {
+            code: "record_failed", message: "the step passed, but ${file.path} could not be written: ${kind.message()}"
+        }
+    }
+    b.recorded = text
+}
+
 /// Answers one request line. The flag is true when the session is over.
-priv fn answer(mut b: Broker, line: Vec<u8>) -> (std.json.Value, bool) needs { std.sys.Clock, std.sys.Fs } {
+priv fn answer(mut b: Broker, line: Vec<u8>) -> (std.json.Value, bool) needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     let req = std.json.decode_value_bytes(line, std.json.MAX_VALUE_DEPTH) catch { std.json.Bad { .. } => .Null }
     if !req.is_object() {
         return (Problem { code: "bad_request", message: "a request is one JSON object per line" }.reply(), false)
@@ -114,15 +231,8 @@ priv fn answer(mut b: Broker, line: Vec<u8>) -> (std.json.Value, bool) needs { s
         return try { b.app.stop()?; (done_reply(), true) } catch { p => (p.reply(), true) }
     }
     let reply = b.app.request(req) catch { p => return (p.reply(), true) }
-    if b.record.is_some() && bool_at(reply, "ok") && has(RECORDED_OPS, op) {
-        b.steps.push(with_seq(req, .None))
-        let path = b.record.clone() ?? ""
-        try { std.sys.Fs.write_atomic(path, std.bytes.of_str(scenario_text(b.steps)))? } catch {
-            std.sys.IoError { kind, .. } => {
-                let why = "the step passed, but $path could not be written: ${kind.message()}"
-                return (Problem { code: "record_failed", message: why }.reply(), false)
-            }
-        }
+    if bool_at(reply, "ok") && has(RECORDED_OPS, op) {
+        b.keep_step(req) catch { p => return (p.reply(), false) }
     }
     (reply, false)
 }
@@ -159,7 +269,7 @@ priv fn ct_eq_bytes(a: [u8], b: [u8]) -> bool {
 
 /// Serves one client until it hangs up, goes quiet for too long, or ends the session.
 priv fn serve_client(mut b: Broker, client: std.os.Fd) -> Woke
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     let lines = Lines {}
     let known = b.token.is_none()
     let token_by = std.sys.Clock.now() + TOKEN_NS
@@ -201,7 +311,7 @@ priv fn serve_client(mut b: Broker, client: std.os.Fd) -> Woke
 /// Takes clients one at a time until one ends the session. Returns that client, or `.None` after a
 /// signal.
 priv fn serve(mut b: Broker, listener: std.os.Fd) -> Option<std.os.Fd>
-    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError } {
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     while true {
         if wait_for(mut b, listener, .Readable, .None)? is .Signalled { return .None }
         let client = std.sys.Net.accept_nonblocking(listener) catch { std.sys.IoError { .. } => continue }
@@ -229,8 +339,9 @@ struct Launch {
 /// Stderr is the session's log, for what goes wrong when nobody reads stdout any more.
 priv fn log(e: std.sys.IoError) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$e") }
 
-priv fn close_broker(move b: Broker) needs { std.sys.Poll, std.sys.Process, std.sys.Stdio } {
-    let Broker { app, poller, .. } = move b
+priv fn close_broker(move b: Broker) needs { std.sys.Fs, std.sys.Poll, std.sys.Process, std.sys.Stdio } {
+    let Broker { app, poller, record, .. } = move b
+    if move record is .Some(file) { file.close() }
     App.kill(move app)
     std.sys.Poll.close(mut poller) catch { e => log(e) }
 }
@@ -244,18 +355,42 @@ priv fn report(reply: std.json.Value) needs { std.sys.Stdio } fails { std.sys.Io
     std.sys.Stdio.write_out_no_sigpipe("${reply.encode()}\n")?
 }
 
-priv fn hold_session(o: Launch) -> Option<Farewell>
+/// Takes the session's name for as long as the lock is held.
+priv fn lock_session(name: str) -> std.os.Fd needs { std.os.Libc, std.sys.Env, std.sys.Fs } fails { Problem } {
+    let path = session_path(name, ".lock")?
+    try {
+        let lock = std.sys.Fs.open(path, .ReadWriteCreate)?
+        errdefer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+        lock
+    } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => fail launch_failed("session '$name' is already running")
+        std.sys.IoError { kind, .. } => fail launch_failed("$path: ${kind.message()}")
+    }
+}
+
+/// Empties the log of an earlier session. `launch` opened it to append, since until the lock is held it
+/// may still be another broker's.
+priv fn start_log(name: str) needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let path = session_path(name, ".log")?
+    try {
+        let file = std.sys.Fs.open(path, .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.truncate(file, 0)?
+    } catch { e => log(e) }
+}
+
+/// Runs the session, which ends with `lock` given up.
+priv fn hold_session(o: Launch, move lock: std.os.Fd) -> Option<Farewell>
     needs {
+        std.os.Libc
         std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
         std.sys.Signals, std.sys.Stdio, std.sys.Unix
     } fails { Problem, std.sys.IoError } {
-    let path = session_path(o.session, endpoint_suffix())?
-    let lock = std.sys.Fs.open(session_path(o.session, ".lock")?, .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move lock)
-    try { std.sys.Fs.lock(lock, .ExclusiveNonBlocking)? } catch {
-        std.sys.IoError { kind: .WouldBlock, .. } => fail launch_failed("session '${o.session}' is already running")
-        e => fail e
-    }
+    start_log(o.session)?
+    let path = session_path(o.session, endpoint_suffix())?
+    if o.record is .Some(file) { check_record_path(file)? }
     // Holding the lock means anything left here is from a broker that died.
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
 
@@ -268,14 +403,18 @@ priv fn hold_session(o: Launch) -> Option<Farewell>
     let app = App.open(o.program, o.args, o.timeout)?
     let b = Broker {
         app: move app, poller: move poller, signals
-        timeout_ns: to_ns(o.timeout), record: o.record.clone(), token: .None
+        timeout_ns: to_ns(o.timeout), record: .None, token: .None
     }
     defer close_broker(move b)
     let (listener, token) = listen_at(path)?
     b.token = token
     defer close_socket(move listener, path)
     // Not before the app is up: a launch that fails must not leave a file that the next one refuses.
-    if o.record is .Some(file) { std.sys.Fs.write_atomic(file, std.bytes.of_str(scenario_text([])))? }
+    if o.record is .Some(file) {
+        let none = std.mem.replace(mut b.record, .Some(Recording.create(file)?))
+        if move none is .Some(old) { old.close() }
+        b.recorded = scenario_text([])
+    }
     report(done_reply())?
     let last = serve(mut b, listener)?
     let .Some(client) = move last else { return .None }
@@ -285,10 +424,15 @@ priv fn hold_session(o: Launch) -> Option<Farewell>
 /// `stagehand broker`: starts the app, says on stdout how that went, then serves the session.
 fn broker(o: Launch) -> u8
     needs {
+        std.os.Libc
         std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random,
         std.sys.Signals, std.sys.Stdio, std.sys.Unix
     } {
-    let last = try { hold_session(o)? } catch {
+    // Whoever holds the lock owns the log, so losing the race for it only goes to `launch`.
+    let lock = lock_session(o.session) catch {
+        p => return try { report(p.reply())?; EXIT_APP } catch { std.sys.IoError { .. } => EXIT_FAILED }
+    }
+    let last = try { hold_session(o, move lock)? } catch {
         std.sys.IoError { kind, path } => return broke(launch_failed("$path: ${kind.message()}"))
         p => return broke(p)
     }
@@ -342,23 +486,18 @@ priv fn let_go(move child: std.sys.IoChild) needs { std.sys.Process } {
 
 /// Starts a broker and waits for it to say the app is ready.
 fn launch(o: Launch) -> std.json.Value
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let args: Vec<str> = ["broker", "--session=${o.session}", "--timeout=${o.timeout}"]
-    if o.record is .Some(file) {
-        if std.sys.Fs.exists(file)? {
-            fail Problem { code: "bad_request", message: "$file already exists; not recording over it" }
-        }
-        args.push("--record=$file")
-    }
+    if o.record is .Some(file) { args.push("--record=$file") }
     for a in o.args { args.push("--arg=$a") }
     args.push("--")
     args.push(o.program.clone())
     let log = session_path(o.session, ".log")?
     let cmd = std.sys.Command { args, ..std.sys.command(std.sys.Process.self_path()?) }
     // The broker outlives us, so it must not hold our stdout or stderr: whoever reads them would never
-    // see the end.
+    // see the end. The log may belong to a broker that is still running, so nothing here empties it.
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
-        stdin: .Null, stdout: .Capture, stderr: .File { path: log.clone() }
+        stdin: .Null, stdout: .Capture, stderr: .File { path: log.clone(), append: true }
         own_group: false, reset_sigpipe: true, detached: true
     })?
     defer let_go(move child)
@@ -375,7 +514,7 @@ fn launch(o: Launch) -> std.json.Value
 
 /// Sends one request to a session and returns its reply.
 fn ask(session: str, req: std.json.Value) -> std.json.Value
-    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Problem } {
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix } fails { Problem } {
     let path = session_path(session, endpoint_suffix())?
     let (sock, greeting) = connect_to(path) catch {
         std.sys.IoError { .. } => fail Problem {

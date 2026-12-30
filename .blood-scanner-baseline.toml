@@ -49,3 +49,24 @@ path = "examples/counter/package.blood"
 reason = "Example app depending on Blood's bundled pkg/ui (`ui`), which requires allow_ffi and relayout callback in Blood 0.0.25."
 owner = "Jacer Omri"
 expires = "2027-12-31"
+
+[[suppress]]
+rule = "FFI_SELF"
+path = "cli/package.blood"
+reason = "An empty `Ffi {}` for std.os.Libc. The client checks who owns the session directory with it. No C code is built or linked."
+owner = "Jacer Omri"
+expires = "2027-12-31"
+
+[[suppress]]
+rule = "LIBC_BYPASS"
+path = "cli/src/session.blood"
+reason = "Reads the owner of the session directory with lstat, which std.sys.Fs does not report in Blood 0.0.25."
+owner = "Jacer Omri"
+expires = "2027-12-31"
+
+[[suppress]]
+rule = "LIBC_BYPASS"
+path = "cli/src/main.blood"
+reason = "Provides std.os.Libc for the owner check in cli/src/session.blood."
+owner = "Jacer Omri"
+expires = "2027-12-31"
