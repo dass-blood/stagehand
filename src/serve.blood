@@ -7,6 +7,9 @@ pub fn requested() -> bool needs { std.sys.Env } {
     std.sys.Env.var("STAGEHAND") is .Some(v) && v == "1"
 }
 
+/// The longest request line `serve` keeps. A longer one is answered with an error and thrown away.
+const MAX_REQUEST: u64 = 8_388_608
+
 /// Runs `draw` and `on` without a window and answers requests on stdin until `quit` or end of
 /// input. A last line without a newline still counts. Takes the same callbacks as `ui.run`. Returns the exit status: 0, or 1 if stdio failed.
 ///
@@ -23,25 +26,32 @@ pub fn serve<S, Msg: std.Clone + std.Storable>(
         write_line("{\"event\":\"ready\",\"protocol\":$PROTOCOL}")?
         let input = std.bytes.Bytes.new()
         let line = std.bytes.Bytes.new()
+        // Set once `line` is over the limit, until the newline that ends it.
+        let too_long = false
         loop {
             input.clear()
-            if std.sys.Stdio.read_in(mut input)? == 0 {
-                if !is_blank(line.view_of()) {
-                    let (reply, _) = st.handle(mut state, line.view_of(), draw, on)
-                    write_line(reply)?
-                }
-                return 0
-            }
+            let ended = std.sys.Stdio.read_in(mut input)? == 0
+            // The end of the input also ends a last line that has no newline.
+            if ended { input.push_byte('\n') }
             for i in 0..input.len() {
                 let b = input.view_of()[i]
-                if b != '\n' { line.push_byte(b); continue }
-                if !is_blank(line.view_of()) {
+                if b != '\n' {
+                    if line.len() < MAX_REQUEST { line.push_byte(b) } else { too_long = true }
+                    continue
+                }
+                if too_long {
+                    write_line(std.json.encode(Reply {
+                        seq: 0, ok: false, error: .Some(bad("a request line can be at most $MAX_REQUEST bytes long"))
+                    }))?
+                } else if !is_blank(line.view_of()) {
                     let (reply, done) = st.handle(mut state, line.view_of(), draw, on)
                     write_line(reply)?
                     if done { return 0 }
                 }
                 line.clear()
+                too_long = false
             }
+            if ended { return 0 }
         }
     } catch {
         std.sys.IoError { .. } => 1

@@ -190,3 +190,72 @@ test "serve ignores blank lines and answers a last line without a newline" {
         assert out[2] == r#"{"seq":2,"ok":true,"matches":1}"#
     }
 }
+
+test "a check on a state the node does not have fails" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    let value = ask(mut st, mut s, r#"{"op":"expect","name":"Start","value":""}"#)
+    assert failed(value, "expect_failed") && value.contains("it has no value")
+    for want in ["true", "false"] {
+        let checked = ask(mut st, mut s, "{\"op\":\"expect\",\"name\":\"Start\",\"checked\":$want}")
+        assert failed(checked, "expect_failed") && checked.contains("it cannot be checked")
+    }
+    assert ok(ask(mut st, mut s, r#"{"op":"expect","role":"text_field","value":""}"#))
+    assert failed(ask(mut st, mut s, r#"{"op":"expect","role":"text_field","value":"x"}"#), "expect_failed")
+}
+
+test "null is not the same as leaving a key out" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    for line in [
+        r#"{"op":"click","path":"root/start","name":null}"#, r#"{"op":"click","path":"root/start","index":null}"#
+        r#"{"op":"type","text":"x","role":"text_field","id":null}"#, r#"{"op":"key","chord":"enter","role":null}"#
+        r#"{"op":"expect","role":"button","count":null}"#, r#"{"op":"expect","name":"Start","checked":null}"#
+        r#"{"op":"expect","name":"Start","absent":null}"#, r#"{"op":"scroll","dy":1,"role":"text_field","path":null}"#
+    ] { assert failed(ask(mut st, mut s, line), "bad_request") }
+    let reply = ask(mut st, mut s, r#"{"op":"click","seq":4,"path":"root/start","name":null}"#)
+    assert reply.contains("\"seq\":4") && reply.contains(r#"\"name\" is null"#)
+    assert ok(ask(mut st, mut s, r#"{"op":"advance","ms":1000}"#))
+    assert s.ticks == 0 && s.text == ""
+}
+
+test "a key given twice is refused" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw, on)
+    assert failed(ask(mut st, mut s, r#"{"op":"click","name":"Leave","name":"Start"}"#), "bad_request")
+}
+
+priv fn draw_twins(_s: Form, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box {}) { mut v =>
+        v.button("same", "One", .Submit)
+        v.button("same", "Two", .Submit)
+        v.button("other", "Three", .Submit)
+    }
+}
+
+test "nodes that share an id are reported, not mixed up" {
+    let s = Form {}
+    let st = stagehand.Stage.open(300.0, 300.0, mut s, draw_twins, on)
+    let (tree, _) = st.handle(mut s, r#"{"op":"tree"}"#, draw_twins, on)
+    assert failed(tree, "duplicate_id") && tree.contains("2 nodes have the id")
+    assert tree.contains("\"One\"") && tree.contains("\"Two\"") && !tree.contains("\"Three\"")
+    let (click, _) = st.handle(mut s, r#"{"op":"click","name":"One"}"#, draw_twins, on)
+    assert failed(click, "duplicate_id")
+    assert s.submitted == 0
+    let (other, _) = st.handle(mut s, r#"{"op":"click","name":"Three"}"#, draw_twins, on)
+    assert ok(other)
+    assert s.submitted == 1
+}
+
+test "serve refuses a line that is too long and goes on with the next" {
+    provide { std.sys.Stdio.Capture } {
+        let long = std.text.repeat("x", stagehand.MAX_REQUEST + 1)
+        std.sys.Stdio.Capture.feed_text("$long\n{\"op\":\"expect\",\"seq\":1,\"text\":\"ticks 0\"}\n$long")
+        assert stagehand.serve(300.0, 300.0, Form {}, draw, on) == 0
+        let out = std.sys.Stdio.Capture.stdout_text()?.lines()
+        assert out.len() == 4
+        assert failed(out[1], "bad_request") && out[1].contains("at most 8388608 bytes")
+        assert out[2] == r#"{"seq":1,"ok":true,"matches":1}"#
+        assert failed(out[3], "bad_request")
+    }
+}

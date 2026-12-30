@@ -27,11 +27,16 @@ pub struct Stage<Msg> {
     priv scene: ui.Scene<Msg>
     priv shell: ui.FakeShell = ui.FakeShell {}
     priv nodes: Vec<Node> = []
+    /// Ids that more than one node has, because the app gave two siblings the same key.
+    priv twins: Set<u64> = Set.new()
 }
 
 /// The virtual clock's start. Zero has a special meaning in `ui.Scene`.
 const EPOCH_NS: u64 = 1_000_000_000
 const MAX_ADVANCE_MS: u64 = 86_400_000
+/// Where the clock stops, 292 years on. The rest of the 64 bits is headroom for sums in `pkg/ui`.
+const CLOCK_END_NS: u64 = 9_223_372_036_854_775_807
+const MS_NS: u64 = 1_000_000
 /// How often in a row timers may fire without the clock moving, and how far it then moves by itself.
 const MAX_ROUNDS: u64 = 16
 const NUDGE_NS: u64 = 16_000_000
@@ -75,7 +80,10 @@ priv fn read_tree<Msg>(mut st: Stage<Msg>) {
     let bytes = Vec.new<u8>()
     let _ = st.scene.a11y.pack_full(mut raw, mut removed, mut bytes)
     st.nodes.clear()
+    st.twins.clear()
+    let seen = Set.new<u64>()
     for n in raw {
+        if !seen.insert(n.id) { st.twins.insert(n.id) }
         st.nodes.push(Node {
             id: n.id
             parent: n.parent
@@ -139,13 +147,22 @@ priv fn has_checked(n: Node) -> bool {
     n.role == ui.engine.Role.Switch.raw() || n.role == ui.engine.Role.RadioButton.raw() || (n.flags & ui.CHECKED) != 0
 }
 
+/// The value a node exposes. A text field has one even when it is empty.
+priv fn value_of(n: Node) -> Option<str> {
+    if n.value.len() > 0 || n.role == ui.engine.Role.TextField.raw() { .Some(n.value.clone()) } else { .None }
+}
+
+priv fn checked_of(n: Node) -> Option<bool> {
+    if has_checked(n) { .Some((n.flags & ui.CHECKED) != 0) } else { .None }
+}
+
 priv fn info(n: Node, focus: u64) -> NodeInfo {
     NodeInfo {
         id: hex_id(n.id)
         role: role_name(n.role)
         name: n.name.clone()
-        value: if n.value.len() > 0 || n.role == ui.engine.Role.TextField.raw() { .Some(n.value.clone()) } else { .None }
-        checked: if has_checked(n) { .Some((n.flags & ui.CHECKED) != 0) } else { .None }
+        value: value_of(n)
+        checked: checked_of(n)
         selected: flag((n.flags & ui.SELECTED) != 0)
         expanded: flag((n.flags & ui.EXPANDED) != 0)
         disabled: flag((n.flags & ui.DISABLED) != 0)
@@ -156,15 +173,42 @@ priv fn info(n: Node, focus: u64) -> NodeInfo {
     }
 }
 
-priv fn children_of(nodes: Vec<Node>, parent: u64, focus: u64) -> Vec<NodeInfo> {
+/// The nodes below each parent, in tree order, so that building a tree looks at each node once.
+priv fn by_parent(nodes: Vec<Node>) -> Map<u64, Vec<u64>> {
+    let out = Map.new<u64, Vec<u64>>()
+    for i in 0..nodes.len() {
+        if nodes[i].id != nodes[i].parent { out.push_entry(nodes[i].parent, i) }
+    }
+    out
+}
+
+priv fn children_of(nodes: Vec<Node>, below: Map<u64, Vec<u64>>, parent: u64, focus: u64) -> Vec<NodeInfo> {
     let out = Vec.new<NodeInfo>()
-    for n in nodes {
-        if n.parent != parent || n.id == parent { continue }
-        let item = info(n, focus)
-        item.children = children_of(nodes, n.id, focus)
+    let .Some(kids) = below.get_view(parent) else { return out }
+    for i in kids {
+        let item = info(nodes[i], focus)
+        item.children = children_of(nodes, below, nodes[i].id, focus)
         out.push(move item)
     }
     out
+}
+
+/// The whole tree. Nodes that share an id cannot be told apart by their children, so there is no tree
+/// to show then.
+priv fn tree<Msg>(st: Stage<Msg>) -> Vec<NodeInfo> fails { Failure } {
+    for i in 0..st.nodes.len() {
+        if st.twins.contains(st.nodes[i].id) { fail shared_id(st, st.nodes[i].id) }
+    }
+    children_of(st.nodes, by_parent(st.nodes), 0, st.scene.focused().bits)
+}
+
+priv fn shared_id<Msg>(st: Stage<Msg>, id: u64) -> Failure {
+    let same = matching(st.nodes, Selector {}, .Some(id))
+    Failure {
+        code: "duplicate_id"
+        message: "${same.len()} nodes have the id ${hex_id(id)}; give views under one parent different keys"
+        candidates: listed(st.nodes, same, st.scene.focused().bits)
+    }
 }
 
 /// Every node `s` matches, in tree order, before `index` is applied.
@@ -257,8 +301,15 @@ priv fn all_matches<Msg>(st: Stage<Msg>, s: Selector) -> Vec<u64> fails { Failur
     if i < hits.len() { [hits[i]] } else { [] }
 }
 
-/// Exactly one node, or a failure that says what else was there.
+/// Exactly one node, or a failure that says what else was there. Input goes to an id, so a node that
+/// shares its own is refused too.
 priv fn resolve<Msg>(st: Stage<Msg>, s: Selector) -> u64 fails { Failure } {
+    let i = resolve_any(st, s)?
+    if st.twins.contains(st.nodes[i].id) { fail shared_id(st, st.nodes[i].id) }
+    i
+}
+
+priv fn resolve_any<Msg>(st: Stage<Msg>, s: Selector) -> u64 fails { Failure } {
     let focus = st.scene.focused().bits
     let hits = matching(st.nodes, s, wanted_id(s)?)
     if hits.len() == 0 {
@@ -426,7 +477,9 @@ priv fn advance<S, Msg: std.Clone + std.Storable>(
 ) fails { Failure } {
     require_running(st)?
     if ms > MAX_ADVANCE_MS { fail bad("ms must be at most $MAX_ADVANCE_MS") }
-    let until = st.scene.now_ns + ms * 1_000_000
+    let left = std.u64.saturating_sub(CLOCK_END_NS, st.scene.now_ns)
+    if ms * MS_NS > left { fail bad("the clock is near its end and can move at most ${left / MS_NS} ms, not $ms") }
+    let until = st.scene.now_ns + ms * MS_NS
     let rounds: u64 = 0
     while !st.scene.quit {
         let before = st.scene.now_ns
@@ -440,7 +493,7 @@ priv fn advance<S, Msg: std.Clone + std.Storable>(
         } else if before >= until {
             break
         } else {
-            now = std.num.min(std.num.min(before + NUDGE_NS, until), next_timer_after(st, before) ?? until)
+            now = std.num.min(std.num.min(std.u64.saturating_add(before, NUDGE_NS), until), next_timer_after(st, before) ?? until)
         }
         st.scene.input_with(mut state, .Tick { now_ns: now }, draw, on)
         settle(mut st, state, draw)
@@ -477,10 +530,17 @@ priv fn expect<Msg>(st: Stage<Msg>, s: Selector, count: Option<u64>, absent: boo
     if single {
         let n = st.nodes[resolve(st, s)?]
         let wrong = Vec.new<str>()
-        if want.value is .Some(v) && v != n.value {
-            wrong.push("value is ${std.json.encode(n.value)}, expected ${std.json.encode(v)}")
+        if want.value is .Some(v) {
+            match value_of(n) {
+                .Some(got) if got == v => {}
+                .Some(got) => wrong.push("value is ${std.json.encode(got)}, expected ${std.json.encode(v)}")
+                .None => wrong.push("it has no value, expected ${std.json.encode(v)}")
+            }
         }
-        check_flag(mut wrong, "checked", want.checked, (n.flags & ui.CHECKED) != 0)
+        match checked_of(n) {
+            .Some(got) => check_flag(mut wrong, "checked", want.checked, got)
+            .None => if want.checked is .Some(w) { wrong.push("it cannot be checked, expected checked to be $w") }
+        }
         check_flag(mut wrong, "selected", want.selected, (n.flags & ui.SELECTED) != 0)
         check_flag(mut wrong, "disabled", want.disabled, (n.flags & ui.DISABLED) != 0)
         check_flag(mut wrong, "focused", want.focused, n.id == focus)
@@ -524,7 +584,7 @@ priv fn run<S, Msg: std.Clone + std.Storable>(
     on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
 ) -> Reply fails { Failure } {
     match move req {
-        .Tree { seq } => Reply { seq, ok: true, tree: .Some(children_of(st.nodes, 0, st.scene.focused().bits)) }
+        .Tree { seq } => Reply { seq, ok: true, tree: .Some(tree(st)?) }
         .Click { seq, id, path, role, name, name_contains, index } => {
             let s = Selector { id, path, role, name, name_contains, index }
             Reply { seq, ok: true, target: .Some(click(mut st, mut state, s, draw, on)?) }
@@ -555,6 +615,29 @@ priv fn run<S, Msg: std.Clone + std.Storable>(
     }
 }
 
+/// The first key of the request that is set to null. Decoding would take that for a key left out, and
+/// a selector would then match more than it says.
+priv fn null_key(line: [u8]) -> Option<str> {
+    let c = std.json.Cursor.new(line)
+    try {
+        while c.next_field()? is .Some(f) {
+            if f.value.kind()? is .Null { return .Some(f.key_str()?) }
+        }
+        .None
+    } catch { std.json.Bad { .. } => .None }
+}
+
+priv fn decode(line: [u8]) -> Request fails { Failure } {
+    let req = std.json.decode_bytes<Request>(line) catch {
+        e => fail bad(
+            if e.field is .Some(f) && f == "op" { "op must be one of tree, click, type, key, scroll, expect, advance, quit" }
+            else { e.format_in(line) }
+        )
+    }
+    if null_key(line) is .Some(key) { fail bad("${std.json.encode(key)} is null; give it a value or leave it out") }
+    move req
+}
+
 /// Answers one request line. `done` is true once the client has asked to quit.
 pub fn Stage.handle<S, Msg: std.Clone + std.Storable>(
     mut st: Stage<Msg>, mut state: S, line: [u8],
@@ -563,11 +646,8 @@ pub fn Stage.handle<S, Msg: std.Clone + std.Storable>(
 ) -> (str, bool) {
     let seq = seq_of(line)
     let done = false
-    let reply = match try std.json.decode_bytes<Request>(line) {
-        .Err(e) => Reply { seq, ok: false, error: .Some(bad(
-            if e.field is .Some(f) && f == "op" { "op must be one of tree, click, type, key, scroll, expect, advance, quit" }
-            else { e.format_in(line) }
-        )) }
+    let reply = match try decode(line) {
+        .Err(e) => Reply { seq, ok: false, error: .Some(e) }
         .Ok(req) => {
             done = req is .Quit { .. }
             try { run(mut st, mut state, move req, draw, on)? } catch {

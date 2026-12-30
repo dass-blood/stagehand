@@ -1,0 +1,57 @@
+/// Tests that have to look inside `Stage`.
+namespace stagehand
+
+@derive(Copy)
+priv enum Nudge { Again }
+
+@derive(Copy)
+priv struct Fired { times: u64 = 0 }
+
+priv fn draw_timer(_s: Fired, mut v: ui.View<Nudge>) { v.button("start", "Start", .Again) }
+
+priv fn on_timer(mut s: Fired, move _msg: Nudge, move cmds: ui.Cmds<Nudge>) -> ui.Cmds<Nudge> {
+    s.times += 1
+    if s.times < 5 { cmds.after(std.time.millis(1000), .Again) }
+    move cmds
+}
+
+test "the clock stops at its end with an error" {
+    let s = Fired {}
+    let st = Stage.open(100.0, 100.0, mut s, draw_timer, on_timer)
+    let (click, _) = st.handle(mut s, r#"{"op":"click","name":"Start"}"#, draw_timer, on_timer)
+    assert click.contains("\"ok\":true")
+    // As if a client had moved the clock a day at a time for 292 years.
+    st.scene.input_with(mut s, .Tick { now_ns: CLOCK_END_NS - MAX_ADVANCE_MS * MS_NS - 5 * MS_NS }, draw_timer, on_timer)
+    let day = r#"{"op":"advance","ms":86400000}"#
+    let (first, _) = st.handle(mut s, day, draw_timer, on_timer)
+    assert first.contains("\"ok\":true")
+    assert s.times == 5
+    for _i in 0..3u64 {
+        let (again, _) = st.handle(mut s, day, draw_timer, on_timer)
+        assert again.contains("bad_request") && again.contains("at most 5 ms")
+    }
+    let (rest, _) = st.handle(mut s, r#"{"op":"advance","ms":5}"#, draw_timer, on_timer)
+    assert rest.contains("\"ok\":true")
+    let (over, _) = st.handle(mut s, r#"{"op":"advance","ms":1}"#, draw_timer, on_timer)
+    assert over.contains("bad_request") && over.contains("at most 0 ms")
+}
+
+test "a tree keeps its order and nesting however the nodes are linked" {
+    let nodes: Vec<Node> = []
+    for (id, parent) in [(1u64, 0u64), (2, 1), (4, 2), (3, 1), (5, 0), (6, 3)] {
+        nodes.push(Node { id, parent, role: 0, flags: 0, pos: 0, of: 0, name: "n$id", value: "" })
+    }
+    let roots = children_of(nodes, by_parent(nodes), 0, 0)
+    assert std.json.encode(roots).replace(",\"role\":\"group\"", "").replace("\"id\":\"000000000000000", "\"#")
+        == r##"[{"#1","name":"n1","children":[{"#2","name":"n2","children":[{"#4","name":"n4"}]},{"#3","name":"n3","children":[{"#6","name":"n6"}]}]},{"#5","name":"n5"}]"##
+}
+
+test "a wide tree is built in linear time" {
+    let nodes: Vec<Node> = []
+    let count: u64 = 100_000
+    nodes.push(Node { id: 1, parent: 0, role: 0, flags: 0, pos: 0, of: 0, name: "", value: "" })
+    for i in 2..count { nodes.push(Node { id: i, parent: 1, role: 0, flags: 0, pos: 0, of: 0, name: "", value: "" }) }
+    // Looking at every node for each parent would be ten billion steps, more than the test may take.
+    let roots = children_of(nodes, by_parent(nodes), 0, 0)
+    assert roots.len() == 1 && roots[0].children.len() == count - 2
+}
