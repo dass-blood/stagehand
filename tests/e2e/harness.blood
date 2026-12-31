@@ -181,7 +181,9 @@ fn Report.test<T>(mut r: Report, name: str, body: Stage -> Result<T, Failed>)
     for stage in [s.clone(), s.over_tcp()] {
         for session in ["default", "a", "b"] {
             let left = std.path.join(s.run_dir, "$session${if stage.has_ports() { ".port" } else { ".sock" }}")
-            if std.sys.Fs.exists(left)? { let _ = try stage.cli(["stop", "-s", session.clone()]) }
+            if std.sys.Fs.exists(left)? {
+                let _ = try stage.cli(["stop", "-s", session.clone()])
+            }
         }
     }
     r.ran += 1
