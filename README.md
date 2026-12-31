@@ -5,6 +5,7 @@
 [![Latest release](https://img.shields.io/github/v/release/dass-blood/stagehand?display_name=tag)](https://github.com/dass-blood/stagehand/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Blood 0.0.25](https://img.shields.io/badge/blood-0.0.25-b3202a)](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
+[![BloodPkg](https://bloodpkg.org/badge/dass-blood/stagehand.svg)](https://bloodpkg.org/pkg/dass-blood/stagehand/)
 
 # <img src="assets/icon.png" width="36" height="36" align="absmiddle" alt=""> stagehand
 
